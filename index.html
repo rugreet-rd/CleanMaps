@@ -2,56 +2,347 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="CleanMap public environmental mapping project">
-<title>CleanMap | Public Waste Mapping</title>
+<meta name="description" content="CleanMap — Clean Streets. Clean Feed. Public proof-of-work mapping for street cleaning.">
+<title>CleanMap | Clean Streets. Clean Feed.</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<style>
+  .top-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .search-strip{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:18px}
+  .search-strip input{flex:1;min-width:210px;border:1px solid #d8e1db;border-radius:8px;padding:9px 12px;background:#fff}
+  .handle-banner{background:#eef8f2;border:1px solid #bfe3cd;border-radius:12px;padding:14px 16px;margin-bottom:18px}
+  .handle-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0}
+  .mini-stat{background:#fff;border:1px solid #d7e7dd;border-radius:8px;padding:10px;text-align:center}
+  .mini-stat strong{display:block;font-size:20px;color:var(--green)}
+  .mini-stat span{font-size:12px;color:var(--muted)}
+  .pin-chip-list{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .pin-chip{background:#fff;border:1px solid #9ec7ae;color:var(--dark);border-radius:999px;padding:5px 11px;font-size:12px;font-weight:700;cursor:pointer}
+  .highlighted-row{background:#ecfdf3;border-left:4px solid var(--green);padding-left:10px;border-radius:6px}
+  .days-pill{display:inline-block;margin-top:4px;font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:#eef2ef;color:var(--ink)}
+  .days-pill.warn{background:#fdeceb;color:#a6261f}
+  .days-pill.ok{background:#e6f6ed;color:#105d3a}
+  .worker-card{border:1px solid var(--line);border-radius:10px;padding:12px;background:#fafcfb;display:grid;gap:8px;margin-top:8px}
+  .subhandle-preview{display:flex;align-items:center;gap:4px;font-size:13px;font-weight:700;color:var(--dark)}
+  .subhandle-preview input{width:130px;padding:7px 9px;border:1px solid #d8e1db;border-radius:7px}
+  .contrib-table-wrap{overflow-x:auto;margin-top:12px}
+  .contrib-table{width:100%;border-collapse:collapse;font-size:13px}
+  .contrib-table th,.contrib-table td{border-bottom:1px solid var(--line);padding:8px 6px;text-align:left;vertical-align:middle}
+  .contrib-thumb{width:46px;height:36px;object-fit:cover;border-radius:5px}
+  .export-bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  @media(max-width:600px){.handle-stats{grid-template-columns:1fr}}
+</style>
 </head>
 <body>
-<header><a class="brand" href="#"><span class="logo">♻</span><span><b>CleanMap</b><small>See the waste. Track the progress.</small></span></a><nav><a href="#about">About</a><a href="#versions">Versions</a><button id="loginBtn" class="btn outline">Sign in with Google</button></nav></header>
+<header>
+  <a class="brand" href="index.html"><span class="logo">♻</span><span><b>CleanMap</b><small>Clean Streets. Clean Feed.</small></span></a>
+  <nav><a href="#about">About</a><a href="#versions">Versions</a><a href="#contributionsSection">Contributions</a></nav>
+  <div class="top-actions">
+    <button id="profileBtn" class="btn light hidden">Profile &amp; Role</button>
+    <button id="loginBtn" class="btn outline">Sign in with Google</button>
+  </div>
+</header>
+
 <main>
-<section class="hero"><div><p class="eyebrow">PUBLIC ENVIRONMENTAL MAPPING PROJECT</p><h1>Map waste locations.<br><em>Make cleanup history visible.</em></h1><p class="lead">Help document public dustbins, littering spots, drainage waste and dumping grounds. View location records and cleanup progress on one public map.</p><button id="addPinTop" class="btn primary">＋ Add a location pin</button> <button id="howBtn" class="btn light">How it works</button></div><aside><b>Community-reported information</b><p>CleanMap V1 does not display government-recognised dustbins or dumping sites. Official locations may be added only after engagement and confirmation with relevant authorities.</p></aside></section>
-<section class="stats-strip"><div class="stat"><strong id="reportedCount">0</strong><span>Reported waste sites</span></div><div class="stat"><strong id="cleanedCount">0</strong><span>Community-reported cleaned</span></div></section>
-<section class="map-section"><div class="section-head"><div><h2>Explore the map</h2><p>Choose a pin to view its details and condition updates.</p></div><div class="filters"><select id="filter"><option value="all">All locations</option><option value="dustbin">Public dustbin</option><option value="litter">Illegal littering spot</option><option value="drainage">Drainage waste</option><option value="dumping">Dumping ground</option></select><button id="locateBtn" class="btn outline">◎ My location</button></div></div>
-<div class="mapbox"><div id="map"></div><div class="legend"><span><i class="dot red"></i> Reported waste location</span><span><i class="dot green"></i> Community-reported cleaned</span><span>🗑️ Public dustbin</span></div></div><p class="map-note">Map data © OpenStreetMap contributors. Pins are community submissions, not official government records.</p></section>
+<section class="hero">
+  <div>
+    <p class="eyebrow">SINGLE-THEME PUBLIC PROOF-OF-WORK LEDGER</p>
+    <h1>Clean streets.<br><em>Clean feed.</em></h1>
+    <p class="lead">Zero political noise, zero comments, and no endless scrolling. Check nearby waste spots, inspect Before / Mid / After cleanup progress, and verify handles in seconds.</p>
+    <button id="addPinTop" class="btn primary">＋ Add a location pin</button>
+    <button id="howBtn" class="btn light">How it works</button>
+  </div>
+  <aside>
+    <b>Always free for citizens</b>
+    <p>Viewing maps, checking cleanup status, and searching organization or worker <code>@handles</code> are free for everyone. No comments or off-topic posts are allowed.</p>
+  </aside>
+</section>
+
+<section class="search-strip" aria-label="Search handle in pins">
+  <input id="handleSearchInput" type="search" placeholder="Search @handle (e.g. @vizagyouthorg or @santhosh.oceancleanup) to highlight pins…">
+  <button id="handleSearchBtn" class="btn primary" type="button">Search Handle</button>
+  <button id="clearHandleBtn" class="btn light hidden" type="button">Clear</button>
+</section>
+
+<div id="handleResultBanner" class="handle-banner hidden"></div>
+
+<section class="stats-strip">
+  <div class="stat"><strong id="reportedCount">0</strong><span>Reported waste sites</span></div>
+  <div class="stat"><strong id="uncleanedCount">0</strong><span>Uncleaned / red sites</span></div>
+  <div class="stat"><strong id="cleanedCount">0</strong><span>Cleaned sites</span></div>
+</section>
+
+<section class="map-section">
+  <div class="section-head">
+    <div><h2>Explore the map</h2><p>Choose a pin to view its details, days since cleaned/uncleaned, and photo updates.</p></div>
+    <div class="filters">
+      <select id="filter">
+        <option value="all">All locations</option>
+        <option value="dustbin">Public dustbin</option>
+        <option value="litter">Illegal littering spot</option>
+        <option value="drainage">Drainage waste</option>
+        <option value="dumping">Dumping ground</option>
+      </select>
+      <button id="locateBtn" class="btn outline">◎ My location</button>
+    </div>
+  </div>
+  <div class="mapbox">
+    <div id="map"></div>
+    <div class="legend">
+      <span><i class="dot red"></i> Reported / not cleaned</span>
+      <span><i class="dot green"></i> Cleaned</span>
+      <span>🗑️ Public dustbin</span>
+    </div>
+  </div>
+  <p class="map-note">Map data © OpenStreetMap contributors. Pins are community &amp; contributor submissions, not official government records.</p>
+</section>
+
 <section class="columns">
-<article class="panel"><div class="section-head"><div><p class="eyebrow">LOCATION DETAILS</p><h2>Selected location</h2></div><span id="status" class="pill">No location selected</span></div><div id="details" class="empty">Select a pin on the map to view its details, photos and cleanup history.</div></article>
-<article class="panel" id="createPanel"><p class="eyebrow">CONTRIBUTE</p><h2>Add a location pin</h2><div class="warning"><b>Before creating a new pin</b><p>Please inspect the map and check whether this location has already been listed. If it exists, open that pin and add a photo update instead of creating a duplicate.</p></div>
-<button id="placeBtn" class="btn primary full">Start placing a pin</button><p id="placeHint" class="hint">After selecting this option, click the map to place the pin. You can move it before saving.</p>
-<form id="pinForm" class="form hidden"><label>Location name <i>*</i><input id="name" required maxlength="80" placeholder="e.g. Market road waste spot"></label>
-<label>Location type <i>*</i><select id="category"><option value="litter">Illegal littering spot</option><option value="dustbin">Public dustbin</option><option value="drainage">Drainage waste</option><option value="dumping">Dumping ground</option></select></label>
-<label>Nearby landmark<input id="landmark" maxlength="100" placeholder="Near school, bus stop, shop..."></label>
-<label>Village / ward / local area<input id="area" maxlength="100" placeholder="Enter village, ward or region"></label>
-<label>Address from map location<textarea id="address" rows="2" readonly placeholder="Select a pin on the map to look up approximate address"></textarea></label>
-<div class="coords">Selected coordinates <b id="coords">Not selected</b></div>
-<label>Location photograph <i>*</i><input id="sitePhoto" type="file" accept="image/*" required></label><p class="hint">A photo is required to activate a new pin. Upload a clear image. Avoid identifiable people, number plates or private property where possible.</p><div id="preview"></div>
-<div class="actions"><button id="cancelPin" type="button" class="btn light">Cancel</button><button class="btn primary">Save location pin</button></div></form></article></section>
-<section class="panel progress"><div class="section-head"><div><p class="eyebrow">CLEANUP RECORD</p><h2>Document cleanup progress</h2></div><span class="pill future">Public contribution in V1</span></div>
-<p class="copy">Open a location pin and choose <b>Update site image</b>. Upload one current-condition photograph and select whether the site is cleaned or not cleaned. Cleanup stages are temporarily unavailable in this testing version.</p>
-<div class="steps"><div><b>01 · Before</b><small>Show the condition before work starts.</small></div><div><b>02 · Mid-progress</b><small>Show cleanup while it is happening.</small></div><div><b>03 · After</b><small>Show the condition after cleanup.</small></div></div>
-<p class="hint">Cleanup responsibility: <b>Public / community</b> is available in V1. <b>Government authority — Coming soon</b> cannot be selected as a completed government activity.</p>
-<div id="updateWrap" class="hidden"><form id="updateForm" class="form"><h3 id="updateTitle">Site condition update</h3><label>Current site condition <i>*</i><select id="updateCondition"><option value="reported">Waste present / not cleaned</option><option value="cleaned">Community-reported cleaned</option></select></label><label>Current photograph taken with camera <i>*</i><input id="updatePhoto" type="file" accept="image/*" capture="environment" required></label><p class="hint">Camera capture is requested. Supported browsers may still permit gallery selection; this prototype cannot enforce camera-only access across all devices.</p><div id="updatePreview"></div><div class="actions"><button id="cancelUpdate" type="button" class="btn light">Cancel</button><button class="btn primary">Publish site update</button></div></form></div>
-<div id="cleanupWrap" class="hidden"><form id="cleanupForm" class="form"><h3 id="cleanupTitle">Cleanup record</h3><label>Cleanup carried out by<select id="actor"><option>Public / community</option><option disabled>Government authority — Coming soon</option></select></label>
-<div class="photo-stages"><label>Before photo <i>*</i><input id="before" type="file" accept="image/*" required></label><label>Mid-progress photo <i>*</i><input id="mid" type="file" accept="image/*" required></label><label>After photo <i>*</i><input id="after" type="file" accept="image/*" required></label></div>
-<p class="hint">All three images are required before the cleanup record can be published. In this browser-only demo, published means visible on this device only.</p><div class="actions"><button id="cancelCleanup" type="button" class="btn light">Cancel</button><button class="btn primary">Publish complete cleanup record</button></div></form></div></section>
-<section class="columns info" id="about"><article class="panel"><p class="eyebrow">OUR PURPOSE</p><h2>About CleanMap</h2>
-<p>CleanMap is a research and development project exploring practical ways to reduce waste littering and improve public access to environmental information. The aim is to make littering locations, public dustbins, dumping grounds and cleanup history publicly accessible, while working constructively with communities and government authorities.</p>
-<p><b>Disclaimer:</b> CleanMap is not intended to troll, blame, target or accuse any person, community or government authority for waste littering or cleanup activities. Information is collected for research, public awareness and the development of better waste-management and processing solutions for the environment and public health. Community submissions are not official findings or proof of responsibility.</p><p>We welcome collaboration with government authorities, citizens, researchers and organisations.</p></article>
-<article class="panel" id="versions"><p class="eyebrow">PRODUCT ROADMAP</p><h2>V1 and upcoming versions</h2><h3><span class="tag">V1</span> First testing version</h3><ul><li>Interactive map and community-created pins.</li><li>Dustbin, littering spot, drainage waste and dumping-ground categories.</li><li>Photo required to create a new pin.</li><li>Name, landmark, village / ward / area and map-derived address.</li><li>Public viewing of complete cleanup stages and timestamps.</li><li>No comments, public reviews or discussion section.</li><li>No government-recognised pins or government cleanup publishing in V1.</li></ul>
-<h3><span class="tag">V1.1</span> Testing update</h3><ul><li>Single-photo site condition updates with newest records first.</li><li>Community-reported cleaned / not-cleaned status and counters.</li><li>Camera-capture request, browser limitations disclosed.</li><li>Cleanup workflow temporarily disabled.</li><li><!--Support-books and partner-banner placehoclass=""lders.--></li></ul>
-<h3><span class="tag future">Upcoming</span> Future versions</h3><ul><li>Google sign-in and shared public submissions (requires Supabase configuration).</li><li>Central database, photo storage and moderation tools.</li><li>Government-verified dustbins and dumping locations after authority engagement.</li><li>Government cleanup activity records and transparency tools.</li><li>Navigation to nearby dustbins, toilets, littering zones and other mapped facilities.</li><li>Waste-processing, recycling and community solution features.</li></ul></article></section>
-<section class="support panel"><div><p class="eyebrow">SUPPORT CLEANMAP</p><h2>Help this environmental research project grow</h2><p>We are not currently accepting direct donations. You can support the project by purchasing our books.</p><a class="btn primary" id="bookLink" href="https://play.google.com/store/books/details/Ananth_ram_Padi_Material_Mathematics?id=MMcnEgAAQBAJ" target="_blank" rel="noopener">Click to Purchase our books on Google Play</a><p class="hint"></p></div></section>
-<section class="company-banner"><div><p class="eyebrow">PARTNERS & SUPPORTERS</p><h2>RuGreeT Research and Development</h2><p><!--Space reserved for future partner details, logo and collaboration information.-->Visakhapatnam, Andhra Pradesh, BHARAT</p></p></div></section>
-<section class="contact"><div><p class="eyebrow">WORK WITH US</p><h2>Queries, donations, investment or ideas?</h2><p>We welcome suggestions, research collaboration and support for CleanMap.</p></div><a class="btn primary" href="mailto:support@rugreet.in">Email CleanMap</a></section>
-</main><footer><span>© <span id="year"></span> CleanMap — Research &amp; Development Project</span><span>Community information · No comment or review section</span></footer>
-<dialog id="loginDialog"><button class="x" data-close="loginDialog">×</button><h2>Google sign-in</h2><p>Supabase authentication is prepared for configuration. Until the project URL and public anon key are added and Google OAuth is enabled in Supabase, sign-in will remain unavailable.</p><p>This build can continue in local demonstration mode; records will be saved only in this browser.</p><button class="btn primary" data-close="loginDialog">Close</button></dialog>
-<dialog id="howDialog"><button class="x" data-close="howDialog">×</button><h2>How to add a location</h2><ol><li>Inspect the map first for an existing pin.</li><li>Choose “Start placing a pin”, then click the exact map location.</li><li>Drag the marker to adjust its position.</li><li>Add the name, category, landmark and village / ward / local area.</li><li>Attach a clear photo and save the pin.</li><li>To document cleanup, submit before, mid-progress and after photos.</li></ol><p>Records are saved only in this browser. Clearing browser data may remove them.</p><button class="btn primary" data-close="howDialog">Got it</button></dialog>
-<div id="toast" role="status"></div>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script>window.CLEANMAP_SUPABASE={url:"https://orplmjsucmarrirngcgb.supabase.co",anonKey:"sb_publishable_IdP5xAVK7K4OaOlxuTb7yA_O4k8AFlO"};</script><script src="app.js"></script>
+  <article class="panel">
+    <div class="section-head">
+      <div><p class="eyebrow">LOCATION DETAILS</p><h2>Selected location</h2></div>
+      <span id="status" class="pill">No location selected</span>
+    </div>
+    <div id="details" class="empty">Select a pin on the map to view its details, photos and cleanup history.</div>
+  </article>
+
+  <article class="panel" id="createPanel">
+    <p class="eyebrow">CONTRIBUTE</p>
+    <h2>Add a location pin</h2>
+    <div class="warning">
+      <b>Before creating a new pin</b>
+      <p>Check existing pins first. If the spot is already pinned, open it to log a condition update or Before / Mid / After cleanup.</p>
+    </div>
+    <button id="placeBtn" class="btn primary full" type="button">Start placing a pin</button>
+    <p id="placeHint" class="hint">After selecting this option, click the map to place the pin. You can move it before saving.</p>
+    <form id="pinForm" class="form hidden">
+      <label>Location name <i>*</i><input id="name" required maxlength="80" placeholder="e.g. Market road waste spot"></label>
+      <label>Location type <i>*</i>
+        <select id="category">
+          <option value="litter">Illegal littering spot</option>
+          <option value="dustbin">Public dustbin</option>
+          <option value="drainage">Drainage waste</option>
+          <option value="dumping">Dumping ground</option>
+        </select>
+      </label>
+      <label>Nearby landmark<input id="landmark" maxlength="100" placeholder="Near school, bus stop, shop..."></label>
+      <label>Village / ward / local area<input id="area" maxlength="100" placeholder="Enter village, ward or region"></label>
+      <label>Address from map location<textarea id="address" rows="2" readonly placeholder="Select a pin on the map to look up approximate address"></textarea></label>
+      <div class="coords">Selected coordinates <b id="coords">Not selected</b></div>
+      <label>Location photograph <i>*</i><input id="sitePhoto" type="file" accept="image/*" required></label>
+      <p class="hint">A photo is required to activate a new pin. Avoid identifiable faces or private property where possible.</p>
+      <div id="preview"></div>
+      <div class="actions">
+        <button id="cancelPin" type="button" class="btn light">Cancel</button>
+        <button class="btn primary" type="submit">Save location pin</button>
+      </div>
+    </form>
+  </article>
+</section>
+
+<section class="panel progress">
+  <div class="section-head">
+    <div><p class="eyebrow">CLEANUP &amp; CONDITION RECORD</p><h2>Document site status or cleanup stages</h2></div>
+    <span class="pill">Single-theme proof</span>
+  </div>
+  <p class="copy">Select a pin and choose <b>Update site status</b> (single photo stating whether the site is cleaned—meaning it has remained clean—or not cleaned) or <b>Log Before / Mid / After cleanup</b> for active cleanup drives.</p>
+  <div class="steps">
+    <div><b>01 · Before</b><small>Condition before cleanup starts.</small></div>
+    <div><b>02 · Mid-progress</b><small>Active cleaning / waste collection.</small></div>
+    <div><b>03 · After</b><small>Cleared site after cleanup drive.</small></div>
+  </div>
+
+  <div id="updateWrap" class="hidden">
+    <form id="updateForm" class="form">
+      <h3 id="updateTitle">Site condition update</h3>
+      <label>Current site status <i>*</i>
+        <select id="updateCondition">
+          <option value="reported">Not cleaned / waste present</option>
+          <option value="cleaned">Cleaned (remains in clean state)</option>
+        </select>
+      </label>
+      <p class="hint">Selecting <b>Cleaned</b> records a status check confirming the site is currently clean (not a multi-stage cleanup drive).</p>
+      <label>Current photograph <i>*</i><input id="updatePhoto" type="file" accept="image/*" capture="environment" required></label>
+      <div id="updatePreview"></div>
+      <div class="actions">
+        <button id="cancelUpdate" type="button" class="btn light">Cancel</button>
+        <button class="btn primary" type="submit">Publish site status update</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="cleanupWrap" class="hidden">
+    <form id="cleanupForm" class="form">
+      <h3 id="cleanupTitle">Before / Mid / After cleanup record</h3>
+      <label>Carried out by
+        <select id="actor">
+          <option value="Public / community">Public / community</option>
+          <option value="Verified organisation / youth / govt">Verified organisation / youth / govt</option>
+        </select>
+      </label>
+      <div class="photo-stages">
+        <label>Before photo <i>*</i><input id="beforePhoto" type="file" accept="image/*" required></label>
+        <label>Mid-progress photo <i>*</i><input id="midPhoto" type="file" accept="image/*" required></label>
+        <label>After photo <i>*</i><input id="afterPhoto" type="file" accept="image/*" required></label>
+      </div>
+      <div id="cleanupPreview" class="history-images"></div>
+      <div class="actions">
+        <button id="cancelCleanup" type="button" class="btn light">Cancel</button>
+        <button class="btn primary" type="submit">Publish cleanup record</button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<section class="panel progress" id="contributionsSection">
+  <div class="section-head">
+    <div><p class="eyebrow">MY CONTRIBUTIONS</p><h2>Select rows for cards &amp; export</h2></div>
+    <span class="pill" id="contribCountPill">0 items</span>
+  </div>
+  <p class="hint">Check up to <b>4 rows</b> to build a social media share card, or check rows to export as <b>JSON</b>, <b>CSV/Excel</b>, or <b>PDF</b>.</p>
+  <div id="contributionsTableContainer" class="contrib-table-wrap">
+    <p class="hint">Sign in to view your recorded pins and updates.</p>
+  </div>
+  <div class="export-bar">
+    <button id="makeCardBtn" class="btn primary" type="button">Create Social Card (Max 4 checked)</button>
+    <button id="exportJsonBtn" class="btn outline" type="button">Download JSON</button>
+    <button id="exportCsvBtn" class="btn outline" type="button">Download CSV / Excel</button>
+    <button id="exportPdfBtn" class="btn outline" type="button">Download PDF</button>
+  </div>
+  <div id="cardOutputWrap" class="hidden" style="margin-top:14px">
+    <canvas id="shareCardCanvas" width="1080" height="1080" style="max-width:360px;width:100%;border-radius:10px;border:1px solid var(--line)"></canvas>
+    <div style="margin-top:8px"><a id="downloadCardLink" class="btn primary" download="cleanmap-impact-card.png">Download Card PNG</a></div>
+  </div>
+</section>
+
+<section class="columns info" id="about">
+  <article class="panel">
+    <p class="eyebrow">OUR MOTIVE</p>
+    <h2>Clean Streets. Clean Feed.</h2>
+    <p>Social media mixes everything—politics, cinema, memes, and debates—so street-cleaning efforts get lost or questioned. CleanMap is a <b>free, single-theme public platform</b> dedicated exclusively to location-pinned street cleanliness.</p>
+    <p>Citizens open it briefly to check nearby spots or search a <code>@handle</code> without distractions. Organisations, youth groups, and government bodies can showcase verified cleanup proof and share impact cards outward to X, Instagram, and WhatsApp.</p>
+  </article>
+  <article class="panel" id="versions">
+    <p class="eyebrow">PLATFORM RULES</p>
+    <h2>How CleanMap stays focused</h2>
+    <ul>
+      <li><b>Single theme only:</b> Only street-cleaning, waste hotspots, dustbins, and cleanup records.</li>
+      <li><b>No public comments:</b> Factual visual records only—no argument threads.</li>
+      <li><b>Free public access:</b> Map checks, status counters, and <code>@handle</code> pin lookups are free.</li>
+      <li><b>Role &amp; sub-handle control:</b> Organisations manage worker sub-handles (<code>@worker.org</code>); workers cannot alter their own credentials.</li>
+    </ul>
+  </article>
+</section>
+
+<section class="support panel">
+  <div>
+    <p class="eyebrow">SUPPORT CLEANMAP</p>
+    <h2>Help this environmental research project grow</h2>
+    <p>Support CleanMap's research and development by purchasing our books on Google Play.</p>
+    <a class="btn primary" id="bookLink" href="https://play.google.com/store/books/details/Ananth_ram_Padi_Material_Mathematics?id=MMcnEgAAQBAJ" target="_blank" rel="noopener">Click to Purchase our books on Google Play</a>
+  </div>
+</section>
+
+<section class="company-banner">
+  <div>
+    <p class="eyebrow">PARTNERS &amp; SUPPORTERS</p>
+    <h2>RuGreeT Research and Development</h2>
+    <p>Visakhapatnam, Andhra Pradesh, BHARAT</p>
+  </div>
+</section>
+
+<section class="contact">
+  <div>
+    <p class="eyebrow">WORK WITH US</p>
+    <h2>Queries, pilots, collaboration or ideas?</h2>
+    <p>Reach out for organisation verification, pilots, or research collaboration.</p>
+  </div>
+  <a class="btn primary" href="mailto:support@rugreet.in">Email CleanMap</a>
+</section>
+</main>
+
 <footer>
-  <p>
-    <a href="privacy.html">Privacy Policy</a> |
-    <a href="terms.html">Terms of Service</a>
-  </p>
+  <span>© <span id="year"></span> CleanMap — RuGreeT Research &amp; Development</span>
+  <span><a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms of Service</a></span>
 </footer>
-</body></html>
+
+<!-- Profile, Role Selection, Org Verification & Worker Sub-Handles Dialog -->
+<dialog id="profileDialog">
+  <button class="x" data-close="profileDialog">×</button>
+  <h2>Profile &amp; Account Role</h2>
+  <p id="authAccountInfo" class="hint"></p>
+
+  <form id="profileForm" class="form">
+    <label>Display name <i>*</i><input id="profName" required maxlength="80" placeholder="Your or organisation name"></label>
+    <label>@handle <i>*</i><input id="profHandle" required maxlength="45" placeholder="e.g. vizagyouthorg"></label>
+    <label>Account type
+      <select id="profRole">
+        <option value="citizen">Citizen / Individual</option>
+        <option value="organization">Organisation / Youth Group / Govt Body</option>
+        <option value="worker">Worker (Verify Sub-Handle)</option>
+      </select>
+    </label>
+
+    <!-- Organisation / Youth Group / Govt Body fields -->
+    <div id="orgRoleBox" class="hidden">
+      <label>Category
+        <select id="orgCategory">
+          <option value="Youth Group">Youth Group</option>
+          <option value="Organisation">Organisation / NGO</option>
+          <option value="Government Body">Government Body</option>
+        </select>
+      </label>
+      <label>Organisation details<textarea id="orgDetails" rows="2" placeholder="Registration/address/jurisdiction details"></textarea></label>
+      <label>Proof document (Registration, Govt letter, or Youth/ID proof)<input id="orgProofFile" type="file" accept="image/*,.pdf"></label>
+      <p class="hint" id="orgVerifyStatus">Verification status: Unverified (manual review required after submitting).</p>
+      <button type="button" id="submitOrgVerifyBtn" class="btn outline">Request Organisation Verification</button>
+
+      <div style="margin-top:12px">
+        <div class="section-head">
+          <h3 style="margin:0;font-size:15px">Workers (@subhandle.<span id="orgSuffixDisplay">org</span>)</h3>
+          <button type="button" id="addWorkerBtn" class="btn light">+ Add worker</button>
+        </div>
+        <div id="workerListBox"></div>
+      </div>
+    </div>
+
+    <!-- Worker verification against organisation database -->
+    <div id="workerRoleBox" class="hidden">
+      <p class="hint">Enter the sub-handle, password, and email assigned by your organisation. Your signed-in Google email must match.</p>
+      <label>Full worker sub-handle <i>*</i><input id="wkFullHandle" placeholder="e.g. santhosh.oceancleanup"></label>
+      <label>Worker email <i>*</i><input id="wkEmail" type="email" placeholder="worker@example.com"></label>
+      <label>Worker password <i>*</i><input id="wkPassword" type="password" placeholder="Password from organisation"></label>
+      <button type="button" id="verifyWorkerBtn" class="btn outline">Verify Worker Sub-Handle</button>
+    </div>
+
+    <div class="actions">
+      <button type="button" class="btn light" data-close="profileDialog">Close</button>
+      <button id="saveProfileBtn" type="submit" class="btn primary">Save Profile</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="loginDialog">
+  <button class="x" data-close="loginDialog">×</button>
+  <h2>Google sign-in</h2>
+  <p>Sign in with Google to create pins, log Before/Mid/After cleanups, manage organisation workers, or verify a worker sub-handle.</p>
+  <button class="btn primary" data-close="loginDialog">Close</button>
+</dialog>
+
+<dialog id="howDialog">
+  <button class="x" data-close="howDialog">×</button>
+  <h2>How CleanMap works</h2>
+  <ol>
+    <li>Search any <code>@handle</code> at the top to inspect analytics and click pins to see highlighted rows.</li>
+    <li>Click a pin on the map to check status, days since cleaned or not cleaned, and share the pin link.</li>
+    <li>Sign in with Google to add pins, update site status, log Before/Mid/After photos, or export checked contribution rows.</li>
+  </ol>
+  <button class="btn primary" data-close="howDialog">Got it</button>
+</dialog>
+
+<div id="toast" role="status"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>window.CLEANMAP_SUPABASE={url:"https://orplmjsucmarrirngcgb.supabase.co",anonKey:"sb_publishable_IdP5xAVK7K4OaOlxuTb7yA_O4k8AFlO"};</script>
+<script src="app.js"></script>
+</body>
+</html>
