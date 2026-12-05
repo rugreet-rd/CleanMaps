@@ -1,11 +1,13 @@
-/* CleanMap V1.2: Handle search highlighting, Pin sharing, Profile/Org/Worker sub-handles,
-   Days since cleaned/not cleaned, Before/Mid/After cleanup, and Row card/JSON/CSV/PDF export. */
+/* CleanMap V1.3: Supabase-synced profiles & @handles across all devices,
+   login-gated My Contributions (filtered to logged-in user/org),
+   Pin sharing, Handle search highlighting, Days since cleaned/not cleaned,
+   and Before / Mid / After cleanup records. */
 (() => {
 "use strict";
 
-const SITES_KEY = "cleanmap_v1_2_sites";
-const PROFILES_KEY = "cleanmap_v1_2_profiles";
-const ORG_WORKERS_KEY = "cleanmap_v1_2_org_workers";
+const SITES_KEY = "cleanmap_v1_3_sites";
+const PROFILES_KEY = "cleanmap_v1_3_profiles";
+const ORG_WORKERS_KEY = "cleanmap_v1_3_org_workers";
 const PHOTO_BUCKET = "cleanmap-photos";
 const MAX_CARD_ROWS = 4;
 
@@ -32,7 +34,7 @@ function loadJson(key, fallback) {
 }
 function saveJson(key, val) {
   try { localStorage.setItem(key, JSON.stringify(val)); return true; }
-  catch (e) { toast("Browser storage limit reached."); return false; }
+  catch (e) { return false; }
 }
 function uid(prefix = "CM-") {
   return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -59,8 +61,34 @@ function daysSince(ts) {
   if (!ts) return null;
   return Math.max(0, Math.floor((Date.now() - Number(ts)) / 86400000));
 }
+
+function getStreakAnchorTs(site) {
+  const events = [];
+  if (site.createdTs) {
+    events.push({ ts: Number(site.createdTs), condition: "reported" });
+  }
+  (site.history || []).forEach(h => {
+    if (h.created) {
+      events.push({
+        ts: Number(h.created),
+        condition: (h.type === "cleanup" || h.condition === "cleaned") ? "cleaned" : "reported"
+      });
+    }
+  });
+  events.sort((a, b) => a.ts - b.ts);
+  if (!events.length) return site.createdTs || Date.now();
+
+  const currentCond = site.status === "cleaned" ? "cleaned" : "reported";
+  let anchorTs = events[events.length - 1].ts;
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i].condition === currentCond) anchorTs = events[i].ts;
+    else break;
+  }
+  return anchorTs;
+}
+
 function daysStatusBadge(site) {
-  const d = daysSince(site.statusChangedTs || site.createdTs);
+  const d = daysSince(getStreakAnchorTs(site));
   if (d === null) return "";
   if (site.status === "cleaned") {
     return `<span class="days-pill ok">Cleaned ${d === 0 ? "today" : `${d} day${d === 1 ? "" : "s"} ago`}</span>`;
@@ -81,11 +109,11 @@ function getProfileForUser(userId, fallbackName) {
 function authorMarkup(userId, fallbackName, fallbackHandle) {
   const prof = getProfileForUser(userId, fallbackName);
   const v = userId ? verifiedMap[userId] : null;
-  const name = v?.display_name || prof.displayName || fallbackName || "Community contributor";
+  const name = prof.displayName || v?.display_name || fallbackName || "Community contributor";
   const h = prof.handle || fallbackHandle || "";
   const handleTag = h ? ` <span style="color:var(--muted)">@${esc(h)}</span>` : "";
-  const badge = (v || prof.verified)
-    ? `<span class="v-badge">✓ ${esc(v?.badge_label || prof.orgCategory || "Verified")}</span>`
+  const badge = (prof.verified || v)
+    ? `<span class="v-badge">✓ ${esc(prof.orgCategory || v?.badge_label || (prof.role === "worker" ? "Verified Worker" : "Verified"))}</span>`
     : "";
   return `<b>${esc(name)}</b>${handleTag}${badge}`;
 }
@@ -151,25 +179,23 @@ function render() {
 }
 window.cmSelect = select;
 
-/* --- Handle Search (Highlights pins on map, no bulk download) --- */
-function runHandleSearch() {
+/* --- Handle Search (Works logged-in or logged-out across all devices) --- */
+async function runHandleSearch() {
   const raw = $("handleSearchInput").value;
   const q = cleanHandle(raw);
   if (!q) return toast("Enter a @handle to search.");
+
+  // Refresh profiles & sites from Supabase first so latest handles appear everywhere
+  if (supabaseClient) await loadSitesFromSupabase();
 
   activeSearchHandle = q;
   highlightedUserIds = new Set();
   highlightedPinIds = new Set();
 
-  // Match profile handle or worker sub-handle
   Object.entries(profilesMap).forEach(([uidKey, p]) => {
-    if (cleanHandle(p.handle) === q || cleanHandle(p.handle).endsWith("." + q)) {
+    const h = cleanHandle(p.handle);
+    if (h === q || h.endsWith("." + q)) {
       highlightedUserIds.add(uidKey);
-    }
-  });
-  orgWorkersList.forEach(w => {
-    if (cleanHandle(w.fullSubHandle) === q || cleanHandle(w.orgHandle) === q) {
-      if (w.linkedUserId) highlightedUserIds.add(w.linkedUserId);
     }
   });
 
@@ -179,16 +205,18 @@ function runHandleSearch() {
   const matchedPins = [];
 
   sites.forEach(s => {
+    const pinHandle = cleanHandle(profilesMap[s.byId]?.handle || s.byHandle);
     const pinCreatedMatch =
       (s.byId && highlightedUserIds.has(s.byId)) ||
-      cleanHandle(s.byHandle) === q ||
-      cleanHandle(s.byHandle).endsWith("." + q);
+      pinHandle === q ||
+      pinHandle.endsWith("." + q);
 
-    const matchingUpdates = (s.history || []).filter(h =>
-      (h.byId && highlightedUserIds.has(h.byId)) ||
-      cleanHandle(h.byHandle) === q ||
-      cleanHandle(h.byHandle).endsWith("." + q)
-    );
+    const matchingUpdates = (s.history || []).filter(h => {
+      const updHandle = cleanHandle(profilesMap[h.byId]?.handle || h.byHandle);
+      return (h.byId && highlightedUserIds.has(h.byId)) ||
+        updHandle === q ||
+        updHandle.endsWith("." + q);
+    });
 
     updatesCount += matchingUpdates.length;
     cleanupsCount += matchingUpdates.filter(h => h.type === "cleanup" || h.condition === "cleaned").length;
@@ -329,31 +357,56 @@ async function uploadPhotoToSupabase(dataUrl, userId) {
   return supabaseClient.storage.from(PHOTO_BUCKET).getPublicUrl(filePath).data.publicUrl;
 }
 
+/* --- Load Sites, Updates, and All Public Profiles from Supabase --- */
 async function loadSitesFromSupabase() {
   if (!supabaseClient) return;
-  const [{ data: siteRows, error: siteErr }, { data: updateRows, error: updErr }, { data: verRows }] = await Promise.all([
+  const [
+    { data: siteRows, error: siteErr },
+    { data: updateRows, error: updErr },
+    { data: profRows },
+    { data: verRows }
+  ] = await Promise.all([
     supabaseClient.from("sites").select("*").order("created_at", { ascending: true }),
     supabaseClient.from("site_updates").select("*").order("created_at", { ascending: true }),
+    supabaseClient.from("profiles").select("*"),
     supabaseClient.from("verified_contributors").select("*")
   ]);
+
   if (siteErr || updErr) { toast("Could not load shared pins."); return; }
 
   verifiedMap = {};
   (verRows || []).forEach(v => { verifiedMap[v.user_id] = v; });
 
+  const freshProfiles = {};
+  (profRows || []).forEach(p => {
+    freshProfiles[p.user_id] = {
+      displayName: p.display_name || "",
+      handle: cleanHandle(p.handle),
+      role: p.account_role || "citizen",
+      orgCategory: p.org_category || "Youth Group",
+      orgDetails: p.org_details || "",
+      pendingReview: Boolean(p.pending_review),
+      verified: Boolean(p.verified),
+      parentOrgId: p.parent_org_id || null
+    };
+  });
+  profilesMap = freshProfiles;
+  saveJson(PROFILES_KEY, profilesMap);
+
   const historyBySite = {};
   (updateRows || []).forEach(u => {
     const ts = new Date(u.created_at).getTime();
+    const liveProf = u.submitted_by ? profilesMap[u.submitted_by] : null;
     historyBySite[u.site_id] = historyBySite[u.site_id] || [];
     historyBySite[u.site_id].push({
       id: u.id,
-      type: u.stage ? "cleanup" : "condition",
-      title: u.stage ? `Cleanup stage (${u.stage})` : "Site condition update",
+      type: (u.update_kind === "cleanup" || u.stage) ? "cleanup" : "condition",
+      title: (u.update_kind === "cleanup" || u.stage) ? "Before / Mid / After cleanup" : "Site condition update",
       condition: u.condition || (u.stage === "after" ? "cleaned" : "reported"),
       photo: u.photo_path,
       stages: u.stages || null,
-      by: u.submitted_by_name || "Community contributor",
-      byHandle: u.submitted_by_handle || "",
+      by: liveProf?.displayName || u.submitted_by_name || "Community contributor",
+      byHandle: liveProf?.handle || u.submitted_by_handle || "",
       byId: u.submitted_by || null,
       time: timeStr(ts),
       created: ts
@@ -362,8 +415,8 @@ async function loadSitesFromSupabase() {
 
   sites = (siteRows || []).map(row => {
     const ts = new Date(row.created_at).getTime();
+    const liveProf = row.submitted_by ? profilesMap[row.submitted_by] : null;
     const hist = historyBySite[row.id] || [];
-    const latestHist = hist.slice().sort((a, b) => b.created - a.created)[0];
     return {
       id: row.id,
       name: row.name,
@@ -374,12 +427,11 @@ async function loadSitesFromSupabase() {
       lat: row.lat,
       lng: row.lng,
       photo: row.initial_photo_path || "",
-      by: row.submitted_by_name || "Community contributor",
-      byHandle: row.submitted_by_handle || "",
+      by: liveProf?.displayName || row.submitted_by_name || "Community contributor",
+      byHandle: liveProf?.handle || row.submitted_by_handle || "",
       byId: row.submitted_by || null,
       created: timeStr(ts),
       createdTs: ts,
-      statusChangedTs: latestHist ? latestHist.created : ts,
       status: row.status || "reported",
       history: hist
     };
@@ -392,9 +444,10 @@ async function loadSitesFromSupabase() {
 
 function isRowHighlighted(item) {
   if (!activeSearchHandle) return false;
+  const itemHandle = cleanHandle(profilesMap[item.byId]?.handle || item.byHandle);
   return (item.byId && highlightedUserIds.has(item.byId)) ||
-    cleanHandle(item.byHandle) === activeSearchHandle ||
-    cleanHandle(item.byHandle).endsWith("." + activeSearchHandle);
+    itemHandle === activeSearchHandle ||
+    itemHandle.endsWith("." + activeSearchHandle);
 }
 
 function historyMarkup(s) {
@@ -492,9 +545,9 @@ function activeActorMeta() {
   if (currentUser) {
     const prof = profilesMap[currentUser.id] || {};
     const name = prof.displayName || currentUser.user_metadata?.full_name || currentUser.email?.split("@")[0] || "Contributor";
-    return { id: currentUser.id, name, handle: prof.handle || "" };
+    return { id: currentUser.id, name, handle: cleanHandle(prof.handle) };
   }
-  return { id: "local-demo-user", name: "Community contributor", handle: "" };
+  return { id: null, name: "Community contributor", handle: "" };
 }
 
 $("sitePhoto").addEventListener("change", async () => {
@@ -528,7 +581,7 @@ $("pinForm").addEventListener("submit", async e => {
       });
       if (insErr) throw insErr;
       await supabaseClient.from("site_updates").insert({
-        site_id: pinId, condition: "reported", photo_path: photoUrl,
+        site_id: pinId, update_kind: "condition", condition: "reported", photo_path: photoUrl,
         submitted_by: currentUser.id, submitted_by_name: actor.name, submitted_by_handle: actor.handle
       });
       cancelPin();
@@ -541,11 +594,11 @@ $("pinForm").addEventListener("submit", async e => {
         id: uid(), name, category, landmark, area, address,
         lat: draftPoint.lat, lng: draftPoint.lng, photo: compressed,
         by: actor.name, byHandle: actor.handle, byId: actor.id,
-        created: timeStr(nowTs), createdTs: nowTs, statusChangedTs: nowTs,
+        created: timeStr(nowTs), createdTs: nowTs,
         status: "reported", history: []
       };
       sites.push(s);
-      if (!saveJson(SITES_KEY, sites)) { sites.pop(); return; }
+      saveJson(SITES_KEY, sites);
       cancelPin();
       render();
       renderContributionsTable();
@@ -580,7 +633,7 @@ $("updateForm").addEventListener("submit", async e => {
       if (!currentUser) return toast("Sign in with Google to post updates.");
       const photoUrl = await uploadPhotoToSupabase(compressed, currentUser.id);
       const { error: updErr } = await supabaseClient.from("site_updates").insert({
-        site_id: s.id, condition, photo_path: photoUrl,
+        site_id: s.id, update_kind: "condition", condition, photo_path: photoUrl,
         submitted_by: currentUser.id, submitted_by_name: actor.name, submitted_by_handle: actor.handle
       });
       if (updErr) throw updErr;
@@ -598,7 +651,6 @@ $("updateForm").addEventListener("submit", async e => {
         time: timeStr(nowTs), created: nowTs
       });
       s.status = condition;
-      s.statusChangedTs = nowTs;
       saveJson(SITES_KEY, sites);
       const id = s.id;
       closeUpdate();
@@ -635,8 +687,9 @@ $("cleanupForm").addEventListener("submit", async e => {
         uploadPhotoToSupabase(aImg, currentUser.id)
       ]);
       await supabaseClient.from("site_updates").insert({
-        site_id: s.id, stage: "after", condition: "cleaned", photo_path: aUrl,
+        site_id: s.id, update_kind: "cleanup", stage: "after", condition: "cleaned", photo_path: aUrl,
         stages: { before: bUrl, mid: mUrl, after: aUrl },
+        actor_label: $("actor")?.value || "",
         submitted_by: currentUser.id, submitted_by_name: actor.name, submitted_by_handle: actor.handle
       });
       await supabaseClient.from("sites").update({ status: "cleaned" }).eq("id", s.id);
@@ -654,7 +707,6 @@ $("cleanupForm").addEventListener("submit", async e => {
         time: timeStr(nowTs), created: nowTs
       });
       s.status = "cleaned";
-      s.statusChangedTs = nowTs;
       saveJson(SITES_KEY, sites);
       const id = s.id;
       closeCleanup();
@@ -666,48 +718,74 @@ $("cleanupForm").addEventListener("submit", async e => {
   } catch (err) { toast(err.message || "Could not save cleanup."); }
 });
 
-/* --- Contributions Table, Card Builder (Max 4 rows) & Exports --- */
+/* --- My Contributions (Strictly Login-Gated & Filtered to Logged-In Account) --- */
 function collectUserContributionRows() {
+  if (!currentUser) return [];
+
+  // Include currentUser.id plus any workers linked under currentUser (if organization)
+  const allowedUserIds = new Set([currentUser.id]);
+  Object.entries(profilesMap).forEach(([uidKey, p]) => {
+    if (p.parentOrgId === currentUser.id) allowedUserIds.add(uidKey);
+  });
+
   const rows = [];
   sites.forEach(s => {
-    rows.push({
-      id: s.id,
-      locationName: s.name,
-      lat: s.lat.toFixed(6),
-      lng: s.lng.toFixed(6),
-      pinLink: pinShareUrl(s.id),
-      imageLink: s.photo || "",
-      thumb: s.photo || "",
-      handle: s.byHandle ? `@${s.byHandle}` : s.by,
-      stage: "Initial Pin",
-      time: s.created
-    });
-    (s.history || []).forEach(h => {
+    if (s.byId && allowedUserIds.has(s.byId)) {
+      const hName = profilesMap[s.byId]?.handle || s.byHandle;
       rows.push({
-        id: h.id || s.id,
+        id: s.id,
         locationName: s.name,
         lat: s.lat.toFixed(6),
         lng: s.lng.toFixed(6),
         pinLink: pinShareUrl(s.id),
-        imageLink: h.photo || h.stages?.after || "",
-        thumb: h.photo || h.stages?.after || "",
-        handle: h.byHandle ? `@${h.byHandle}` : h.by,
-        stage: h.type === "cleanup" ? "Before/Mid/After" : (h.condition === "cleaned" ? "Cleaned" : "Not cleaned"),
-        time: h.time
+        imageLink: s.photo || "",
+        thumb: s.photo || "",
+        handle: hName ? `@${hName}` : s.by,
+        stage: "Initial Pin",
+        time: s.created
       });
+    }
+    (s.history || []).forEach(h => {
+      if (h.byId && allowedUserIds.has(h.byId)) {
+        const hName = profilesMap[h.byId]?.handle || h.byHandle;
+        rows.push({
+          id: h.id || s.id,
+          locationName: s.name,
+          lat: s.lat.toFixed(6),
+          lng: s.lng.toFixed(6),
+          pinLink: pinShareUrl(s.id),
+          imageLink: h.photo || h.stages?.after || "",
+          thumb: h.photo || h.stages?.after || "",
+          handle: hName ? `@${hName}` : h.by,
+          stage: h.type === "cleanup" ? "Before/Mid/After" : (h.condition === "cleaned" ? "Cleaned" : "Not cleaned"),
+          time: h.time
+        });
+      }
     });
   });
   return rows;
 }
 
 function renderContributionsTable() {
-  const rows = collectUserContributionRows();
-  $("contribCountPill").textContent = `${rows.length} items`;
+  const section = $("contributionsSection");
   const box = $("contributionsTableContainer");
-  if (!rows.length) {
-    box.innerHTML = `<p class="hint">No contributions recorded yet.</p>`;
+
+  if (!currentUser) {
+    if (section) section.classList.add("hidden");
+    $("contribCountPill").textContent = "Sign in required";
+    box.innerHTML = `<p class="hint">Sign in with Google to view your private contributions and export cards or sheets.</p>`;
     return;
   }
+
+  if (section) section.classList.remove("hidden");
+  const rows = collectUserContributionRows();
+  $("contribCountPill").textContent = `${rows.length} items`;
+
+  if (!rows.length) {
+    box.innerHTML = `<p class="hint">No contributions recorded under your account yet.</p>`;
+    return;
+  }
+
   box.innerHTML = `
     <table class="contrib-table">
       <thead>
@@ -750,12 +828,14 @@ function renderContributionsTable() {
 }
 
 function getSelectedContributionRows() {
+  if (!currentUser) return [];
   const all = collectUserContributionRows();
   const idxs = Array.from(document.querySelectorAll(".contrib-check:checked")).map(el => Number(el.dataset.idx));
   return idxs.map(i => all[i]).filter(Boolean);
 }
 
 $("makeCardBtn").onclick = async () => {
+  if (!currentUser) return toast("Sign in first.");
   const picked = getSelectedContributionRows();
   if (!picked.length) return toast("Check 1 to 4 rows first to create a card.");
   if (picked.length > MAX_CARD_ROWS) return toast(`Select up to ${MAX_CARD_ROWS} rows for a social media card.`);
@@ -855,14 +935,60 @@ $("exportPdfBtn").onclick = () => {
   win.document.close();
 };
 
-/* --- Profile, Role Selection, Org Workers & Worker Sub-Handle Verification --- */
+/* --- Profile Synced with Supabase Across Devices --- */
+async function loadCurrentUserProfile() {
+  if (!supabaseClient || !currentUser) return;
+  const { data } = await supabaseClient
+    .from("profiles")
+    .select("*")
+    .eq("user_id", currentUser.id)
+    .maybeSingle();
+
+  if (data) {
+    profilesMap[currentUser.id] = {
+      displayName: data.display_name || "",
+      handle: cleanHandle(data.handle),
+      role: data.account_role || "citizen",
+      orgCategory: data.org_category || "Youth Group",
+      orgDetails: data.org_details || "",
+      pendingReview: Boolean(data.pending_review),
+      verified: Boolean(data.verified),
+      parentOrgId: data.parent_org_id || null
+    };
+    saveJson(PROFILES_KEY, profilesMap);
+  }
+}
+
+async function fetchOrgWorkersFromSupabase() {
+  if (!supabaseClient || !currentUser) return;
+  const { data } = await supabaseClient
+    .from("organization_workers")
+    .select("*")
+    .eq("org_user_id", currentUser.id)
+    .order("created_at", { ascending: true });
+
+  if (data) {
+    orgWorkersList = data.map(w => ({
+      id: w.id,
+      orgUserId: w.org_user_id,
+      orgHandle: w.org_handle,
+      workerName: w.worker_name,
+      subPrefix: w.sub_prefix,
+      fullSubHandle: w.full_sub_handle,
+      workerEmail: w.worker_email,
+      linkedUserId: w.linked_user_id
+    }));
+    saveJson(ORG_WORKERS_KEY, orgWorkersList);
+  }
+}
+
 function renderWorkerRows(orgHandle) {
   const suffix = cleanHandle(orgHandle) || "org";
   $("orgSuffixDisplay").textContent = suffix;
   const box = $("workerListBox");
   box.innerHTML = "";
   const list = orgWorkersList.filter(w => cleanHandle(w.orgHandle) === suffix);
-  list.forEach((w, idx) => {
+  list.forEach(w => {
     const card = document.createElement("div");
     card.className = "worker-card";
     card.innerHTML = `
@@ -873,8 +999,11 @@ function renderWorkerRows(orgHandle) {
   });
 }
 
-function openProfileModal() {
+async function openProfileModal() {
   if (!currentUser) return toast("Sign in with Google first.");
+  await loadCurrentUserProfile();
+  await fetchOrgWorkersFromSupabase();
+
   const prof = profilesMap[currentUser.id] || {
     displayName: currentUser.user_metadata?.full_name || "",
     handle: cleanHandle((currentUser.email || "").split("@")[0]),
@@ -894,7 +1023,6 @@ function openProfileModal() {
     ? "Verification status: Verified"
     : (prof.pendingReview ? "Verification status: Submitted for manual review" : "Verification status: Unverified (manual review required after submitting)");
 
-  // Workers cannot edit their own sub-handle or role once linked
   const isLockedWorker = prof.role === "worker" && prof.verified;
   $("profHandle").disabled = isLockedWorker;
   $("profRole").disabled = isLockedWorker;
@@ -918,7 +1046,7 @@ $("profHandle").addEventListener("input", () => {
 
 $("addWorkerBtn").addEventListener("click", () => {
   const orgH = cleanHandle($("profHandle").value);
-  if (!orgH) return toast("Enter your organisation @handle first.");
+  if (!orgH) return toast("Enter and save your organisation @handle first.");
   const box = $("workerListBox");
   const formRow = document.createElement("div");
   formRow.className = "worker-card";
@@ -938,6 +1066,17 @@ $("addWorkerBtn").addEventListener("click", () => {
 
     const fullSubHandle = `${wPrefix}.${orgH}`;
     if (supabaseClient) {
+      // Ensure org profile is persisted in Supabase before calling upsert_org_worker
+      await supabaseClient.from("profiles").upsert({
+        user_id: currentUser.id,
+        email: currentUser.email,
+        display_name: $("profName").value.trim() || orgH,
+        handle: orgH,
+        account_role: "organization",
+        org_category: $("orgCategory").value,
+        org_details: $("orgDetails").value.trim()
+      });
+
       const { data, error } = await supabaseClient.rpc("upsert_org_worker", {
         p_worker_id: null,
         p_worker_name: wName,
@@ -947,21 +1086,8 @@ $("addWorkerBtn").addEventListener("click", () => {
         p_plain_password: wPass
       });
       if (error) return toast(error.message);
+      await fetchOrgWorkersFromSupabase();
       toast(`Added worker @${data.full_handle || fullSubHandle}`);
-    } else {
-      orgWorkersList.push({
-        id: uid("WK-"),
-        orgUserId: currentUser.id,
-        orgHandle: orgH,
-        workerName: wName,
-        subPrefix: wPrefix,
-        fullSubHandle,
-        workerEmail: wEmail,
-        workerPassword: wPass,
-        linkedUserId: null
-      });
-      saveJson(ORG_WORKERS_KEY, orgWorkersList);
-      toast(`Added @${fullSubHandle}`);
     }
     renderWorkerRows(orgH);
   });
@@ -976,38 +1102,33 @@ $("submitOrgVerifyBtn").addEventListener("click", async () => {
   if (!orgName || !h) return toast("Enter organisation name and @handle.");
   if (!proofFile) return toast("Upload at least one proof document.");
 
-  let docUrl = proofFile.name;
-  if (supabaseClient) {
-    try {
+  try {
+    let docUrl = proofFile.name;
+    if (supabaseClient) {
       const path = `verifications/${currentUser.id}/${Date.now()}-${proofFile.name}`;
       const { error } = await supabaseClient.storage.from(PHOTO_BUCKET).upload(path, proofFile, { upsert: false });
       if (error) throw error;
       docUrl = path;
-      await supabaseClient.from("verified_contributors").upsert({
+
+      const { error: profErr } = await supabaseClient.from("profiles").upsert({
         user_id: currentUser.id,
+        email: currentUser.email,
         display_name: orgName,
         handle: h,
-        badge_label: $("orgCategory").value,
-        verification_doc: docUrl,
-        verified: false
+        account_role: "organization",
+        org_category: $("orgCategory").value,
+        org_details: $("orgDetails").value.trim(),
+        proof_doc_path: docUrl,
+        pending_review: true,
+        updated_at: new Date().toISOString()
       });
-    } catch (err) { return toast(err.message); }
-  }
+      if (profErr) throw profErr;
+    }
 
-  profilesMap[currentUser.id] = {
-    ...(profilesMap[currentUser.id] || {}),
-    displayName: orgName,
-    handle: h,
-    role: "organization",
-    orgCategory: $("orgCategory").value,
-    orgDetails: $("orgDetails").value.trim(),
-    proofDoc: docUrl,
-    pendingReview: true,
-    verified: false
-  };
-  saveJson(PROFILES_KEY, profilesMap);
-  $("orgVerifyStatus").textContent = "Verification status: Submitted for manual review";
-  toast("Verification request submitted.");
+    await loadSitesFromSupabase();
+    $("orgVerifyStatus").textContent = "Verification status: Submitted for manual review";
+    toast("Verification request submitted.");
+  } catch (err) { toast(err.message); }
 });
 
 $("verifyWorkerBtn").addEventListener("click", async () => {
@@ -1024,34 +1145,16 @@ $("verifyWorkerBtn").addEventListener("click", async () => {
       p_entered_email: wEmail
     });
     if (error || !data?.verified) return toast(error?.message || data?.error || "Worker verification failed.");
-  } else {
-    if (wEmail !== (currentUser.email || "").toLowerCase()) {
-      return toast("Entered email must match your signed-in Google account.");
-    }
-    const match = orgWorkersList.find(w =>
-      cleanHandle(w.fullSubHandle) === fullSub &&
-      w.workerEmail.toLowerCase() === wEmail &&
-      w.workerPassword === wPass
-    );
-    if (!match) return toast("Sub-handle, email, or password does not match organisation worker records.");
-    match.linkedUserId = currentUser.id;
-    saveJson(ORG_WORKERS_KEY, orgWorkersList);
+    await loadSitesFromSupabase();
   }
 
-  profilesMap[currentUser.id] = {
-    displayName: $("profName").value.trim() || fullSub,
-    handle: fullSub,
-    role: "worker",
-    verified: true
-  };
-  saveJson(PROFILES_KEY, profilesMap);
   $("profHandle").value = fullSub;
   $("profHandle").disabled = true;
   $("profRole").disabled = true;
   toast(`Verified worker @${fullSub}`);
 });
 
-$("profileForm").addEventListener("submit", e => {
+$("profileForm").addEventListener("submit", async e => {
   e.preventDefault();
   if (!currentUser) return;
   const existing = profilesMap[currentUser.id] || {};
@@ -1061,19 +1164,37 @@ $("profileForm").addEventListener("submit", e => {
   const newName = $("profName").value.trim();
   if (!newName || !newHandle) return toast("Name and @handle are required.");
 
-  profilesMap[currentUser.id] = {
-    ...existing,
-    displayName: newName,
-    handle: newHandle,
-    role: newRole,
-    orgCategory: $("orgCategory").value,
-    orgDetails: $("orgDetails").value.trim()
-  };
-  saveJson(PROFILES_KEY, profilesMap);
-  render();
-  renderContributionsTable();
-  $("profileDialog").close();
-  toast("Profile saved.");
+  try {
+    if (supabaseClient) {
+      const { error } = await supabaseClient.from("profiles").upsert({
+        user_id: currentUser.id,
+        email: currentUser.email,
+        display_name: newName,
+        handle: newHandle,
+        account_role: newRole,
+        org_category: newRole === "organization" ? $("orgCategory").value : null,
+        org_details: newRole === "organization" ? $("orgDetails").value.trim() : null,
+        updated_at: new Date().toISOString()
+      });
+      if (error) {
+        if (error.code === "23505") return toast("That @handle is already taken. Choose another.");
+        throw error;
+      }
+
+      // Backfill handle on this user's existing pins & updates so searches match everywhere
+      await Promise.all([
+        supabaseClient.from("sites").update({ submitted_by_name: newName, submitted_by_handle: newHandle }).eq("submitted_by", currentUser.id),
+        supabaseClient.from("site_updates").update({ submitted_by_name: newName, submitted_by_handle: newHandle }).eq("submitted_by", currentUser.id)
+      ]);
+
+      await loadSitesFromSupabase();
+    }
+
+    $("profileDialog").close();
+    toast(`Profile & @${newHandle} saved across all devices.`);
+  } catch (err) {
+    toast(err.message || "Could not save profile.");
+  }
 });
 
 /* --- Event Wiring & Auth --- */
@@ -1103,7 +1224,11 @@ $("loginBtn").onclick = async () => {
   if (currentUser) {
     const { error } = await supabaseClient.auth.signOut();
     if (error) toast(error.message);
-    else { currentUser = null; toast("Signed out."); }
+    else {
+      currentUser = null;
+      updateAuthUI(null);
+      toast("Signed out.");
+    }
     return;
   }
   const { error } = await supabaseClient.auth.signInWithOAuth({
@@ -1117,16 +1242,19 @@ $("howBtn").onclick = () => $("howDialog").showModal();
 document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => $(b.dataset.close).close());
 $("year").textContent = new Date().getFullYear();
 
-function updateAuthUI(session) {
+async function updateAuthUI(session) {
   currentUser = session?.user || null;
   if (currentUser) {
     $("loginBtn").textContent = "Sign out";
     $("loginBtn").title = `Signed in as ${currentUser.email || "user"}`;
     $("profileBtn").classList.remove("hidden");
+    await loadCurrentUserProfile();
+    renderContributionsTable();
   } else {
     $("loginBtn").textContent = "Sign in with Google";
     $("loginBtn").title = "Sign in with Google";
     $("profileBtn").classList.add("hidden");
+    renderContributionsTable();
   }
 }
 
