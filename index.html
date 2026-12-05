@@ -2,12 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="CleanMap — Clean Streets. Clean Feed. Public proof-of-work mapping for street cleaning.">
+<meta name="description" content="CleanMap — Clean Streets. Clean Feed.">
 <title>CleanMap | Clean Streets. Clean Feed.</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 <style>
-  .top-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .search-strip{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:18px}
   .search-strip input{flex:1;min-width:210px;border:1px solid #d8e1db;border-radius:8px;padding:9px 12px;background:#fff}
   .handle-banner{background:#eef8f2;border:1px solid #bfe3cd;border-radius:12px;padding:14px 16px;margin-bottom:18px}
@@ -21,25 +20,18 @@
   .days-pill{display:inline-block;margin-top:4px;font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:#eef2ef;color:var(--ink)}
   .days-pill.warn{background:#fdeceb;color:#a6261f}
   .days-pill.ok{background:#e6f6ed;color:#105d3a}
-  .worker-card{border:1px solid var(--line);border-radius:10px;padding:12px;background:#fafcfb;display:grid;gap:8px;margin-top:8px}
-  .subhandle-preview{display:flex;align-items:center;gap:4px;font-size:13px;font-weight:700;color:var(--dark)}
-  .subhandle-preview input{width:130px;padding:7px 9px;border:1px solid #d8e1db;border-radius:7px}
-  .contrib-table-wrap{overflow-x:auto;margin-top:12px}
-  .contrib-table{width:100%;border-collapse:collapse;font-size:13px}
-  .contrib-table th,.contrib-table td{border-bottom:1px solid var(--line);padding:8px 6px;text-align:left;vertical-align:middle}
-  .contrib-thumb{width:46px;height:36px;object-fit:cover;border-radius:5px}
-  .export-bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
   @media(max-width:600px){.handle-stats{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
 <header>
   <a class="brand" href="index.html"><span class="logo">♻</span><span><b>CleanMap</b><small>Clean Streets. Clean Feed.</small></span></a>
-  <nav><a href="#about">About</a><a href="#versions">Versions</a><a href="#contributionsSection">Contributions</a></nav>
-  <div class="top-actions">
-    <button id="profileBtn" class="btn light hidden">Profile &amp; Role</button>
-    <button id="loginBtn" class="btn outline">Sign in with Google</button>
-  </div>
+  <nav>
+    <a href="index.html">Map</a>
+    <a href="contributions.html" id="navContributions" class="hidden">My Contributions</a>
+    <a href="profile.html">Profile</a>
+  </nav>
+  <button id="loginBtn" class="btn outline">Sign in with Google</button>
 </header>
 
 <main>
@@ -129,7 +121,7 @@
       <label>Address from map location<textarea id="address" rows="2" readonly placeholder="Select a pin on the map to look up approximate address"></textarea></label>
       <div class="coords">Selected coordinates <b id="coords">Not selected</b></div>
       <label>Location photograph <i>*</i><input id="sitePhoto" type="file" accept="image/*" required></label>
-      <p class="hint">A photo is required to activate a new pin. Avoid identifiable faces or private property where possible.</p>
+      <p class="hint">A photo is required to activate a new pin.</p>
       <div id="preview"></div>
       <div class="actions">
         <button id="cancelPin" type="button" class="btn light">Cancel</button>
@@ -160,7 +152,6 @@
           <option value="cleaned">Cleaned (remains in clean state)</option>
         </select>
       </label>
-      <p class="hint">Selecting <b>Cleaned</b> records a status check confirming the site is currently clean (not a multi-stage cleanup drive).</p>
       <label>Current photograph <i>*</i><input id="updatePhoto" type="file" accept="image/*" capture="environment" required></label>
       <div id="updatePreview"></div>
       <div class="actions">
@@ -184,7 +175,6 @@
         <label>Mid-progress photo <i>*</i><input id="midPhoto" type="file" accept="image/*" required></label>
         <label>After photo <i>*</i><input id="afterPhoto" type="file" accept="image/*" required></label>
       </div>
-      <div id="cleanupPreview" class="history-images"></div>
       <div class="actions">
         <button id="cancelCleanup" type="button" class="btn light">Cancel</button>
         <button class="btn primary" type="submit">Publish cleanup record</button>
@@ -193,33 +183,11 @@
   </div>
 </section>
 
-<section class="panel progress" id="contributionsSection">
-  <div class="section-head">
-    <div><p class="eyebrow">MY CONTRIBUTIONS</p><h2>Select rows for cards &amp; export</h2></div>
-    <span class="pill" id="contribCountPill">0 items</span>
-  </div>
-  <p class="hint">Check up to <b>4 rows</b> to build a social media share card, or check rows to export as <b>JSON</b>, <b>CSV/Excel</b>, or <b>PDF</b>.</p>
-  <div id="contributionsTableContainer" class="contrib-table-wrap">
-    <p class="hint">Sign in to view your recorded pins and updates.</p>
-  </div>
-  <div class="export-bar">
-    <button id="makeCardBtn" class="btn primary" type="button">Create Social Card (Max 4 checked)</button>
-    <button id="exportJsonBtn" class="btn outline" type="button">Download JSON</button>
-    <button id="exportCsvBtn" class="btn outline" type="button">Download CSV / Excel</button>
-    <button id="exportPdfBtn" class="btn outline" type="button">Download PDF</button>
-  </div>
-  <div id="cardOutputWrap" class="hidden" style="margin-top:14px">
-    <canvas id="shareCardCanvas" width="1080" height="1080" style="max-width:360px;width:100%;border-radius:10px;border:1px solid var(--line)"></canvas>
-    <div style="margin-top:8px"><a id="downloadCardLink" class="btn primary" download="cleanmap-impact-card.png">Download Card PNG</a></div>
-  </div>
-</section>
-
 <section class="columns info" id="about">
   <article class="panel">
     <p class="eyebrow">OUR MOTIVE</p>
     <h2>Clean Streets. Clean Feed.</h2>
     <p>Social media mixes everything—politics, cinema, memes, and debates—so street-cleaning efforts get lost or questioned. CleanMap is a <b>free, single-theme public platform</b> dedicated exclusively to location-pinned street cleanliness.</p>
-    <p>Citizens open it briefly to check nearby spots or search a <code>@handle</code> without distractions. Organisations, youth groups, and government bodies can showcase verified cleanup proof and share impact cards outward to X, Instagram, and WhatsApp.</p>
   </article>
   <article class="panel" id="versions">
     <p class="eyebrow">PLATFORM RULES</p>
@@ -265,84 +233,16 @@
   <span><a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms of Service</a></span>
 </footer>
 
-<!-- Profile, Role Selection, Org Verification & Worker Sub-Handles Dialog -->
-<dialog id="profileDialog">
-  <button class="x" data-close="profileDialog">×</button>
-  <h2>Profile &amp; Account Role</h2>
-  <p id="authAccountInfo" class="hint"></p>
-
-  <form id="profileForm" class="form">
-    <label>Display name <i>*</i><input id="profName" required maxlength="80" placeholder="Your or organisation name"></label>
-    <label>@handle <i>*</i><input id="profHandle" required maxlength="45" placeholder="e.g. vizagyouthorg"></label>
-    <label>Account type
-      <select id="profRole">
-        <option value="citizen">Citizen / Individual</option>
-        <option value="organization">Organisation / Youth Group / Govt Body</option>
-        <option value="worker">Worker (Verify Sub-Handle)</option>
-      </select>
-    </label>
-
-    <!-- Organisation / Youth Group / Govt Body fields -->
-    <div id="orgRoleBox" class="hidden">
-      <label>Category
-        <select id="orgCategory">
-          <option value="Youth Group">Youth Group</option>
-          <option value="Organisation">Organisation / NGO</option>
-          <option value="Government Body">Government Body</option>
-        </select>
-      </label>
-      <label>Organisation details<textarea id="orgDetails" rows="2" placeholder="Registration/address/jurisdiction details"></textarea></label>
-      <label>Proof document (Registration, Govt letter, or Youth/ID proof)<input id="orgProofFile" type="file" accept="image/*,.pdf"></label>
-      <p class="hint" id="orgVerifyStatus">Verification status: Unverified (manual review required after submitting).</p>
-      <button type="button" id="submitOrgVerifyBtn" class="btn outline">Request Organisation Verification</button>
-
-      <div style="margin-top:12px">
-        <div class="section-head">
-          <h3 style="margin:0;font-size:15px">Workers (@subhandle.<span id="orgSuffixDisplay">org</span>)</h3>
-          <button type="button" id="addWorkerBtn" class="btn light">+ Add worker</button>
-        </div>
-        <div id="workerListBox"></div>
-      </div>
-    </div>
-
-    <!-- Worker verification against organisation database -->
-    <div id="workerRoleBox" class="hidden">
-      <p class="hint">Enter the sub-handle, password, and email assigned by your organisation. Your signed-in Google email must match.</p>
-      <label>Full worker sub-handle <i>*</i><input id="wkFullHandle" placeholder="e.g. santhosh.oceancleanup"></label>
-      <label>Worker email <i>*</i><input id="wkEmail" type="email" placeholder="worker@example.com"></label>
-      <label>Worker password <i>*</i><input id="wkPassword" type="password" placeholder="Password from organisation"></label>
-      <button type="button" id="verifyWorkerBtn" class="btn outline">Verify Worker Sub-Handle</button>
-    </div>
-
-    <div class="actions">
-      <button type="button" class="btn light" data-close="profileDialog">Close</button>
-      <button id="saveProfileBtn" type="submit" class="btn primary">Save Profile</button>
-    </div>
-  </form>
-</dialog>
-
-<dialog id="loginDialog">
-  <button class="x" data-close="loginDialog">×</button>
-  <h2>Google sign-in</h2>
-  <p>Sign in with Google to create pins, log Before/Mid/After cleanups, manage organisation workers, or verify a worker sub-handle.</p>
-  <button class="btn primary" data-close="loginDialog">Close</button>
-</dialog>
-
-<dialog id="howDialog">
-  <button class="x" data-close="howDialog">×</button>
-  <h2>How CleanMap works</h2>
-  <ol>
-    <li>Search any <code>@handle</code> at the top to inspect analytics and click pins to see highlighted rows.</li>
-    <li>Click a pin on the map to check status, days since cleaned or not cleaned, and share the pin link.</li>
-    <li>Sign in with Google to add pins, update site status, log Before/Mid/After photos, or export checked contribution rows.</li>
-  </ol>
-  <button class="btn primary" data-close="howDialog">Got it</button>
-</dialog>
+<dialog id="loginDialog"><button class="x" data-close="loginDialog">×</button><h2>Google sign-in</h2><p>Supabase OAuth is required to sign in.</p><button class="btn primary" data-close="loginDialog">Close</button></dialog>
+<dialog id="howDialog"><button class="x" data-close="howDialog">×</button><h2>How CleanMap works</h2><ol><li>Search any <code>@handle</code> at the top to inspect analytics and highlight pins.</li><li>Click a pin on the map to view status, days since cleaned or not cleaned, and share the link.</li><li>Sign in with Google to add pins, update site status, log Before/Mid/After photos, or manage your profile and contributions.</li></ol><button class="btn primary" data-close="howDialog">Got it</button></dialog>
 
 <div id="toast" role="status"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>window.CLEANMAP_SUPABASE={url:"https://orplmjsucmarrirngcgb.supabase.co",anonKey:"sb_publishable_IdP5xAVK7K4OaOlxuTb7yA_O4k8AFlO"};</script>
-<script src="app.js"></script>
+<script src="js/config.js"></script>
+<script src="js/map-core.js"></script>
+<script src="js/handle-search.js"></script>
+<script src="js/pin-actions.js"></script>
 </body>
 </html>
