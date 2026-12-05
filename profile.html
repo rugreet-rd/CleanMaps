@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Profile &amp; Sub-Handles | CleanMap</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .worker-card{border:1px solid var(--line);border-radius:10px;padding:12px;background:#fafcfb;display:grid;gap:8px;margin-top:8px}
+  .subhandle-preview{display:flex;align-items:center;gap:4px;font-size:13px;font-weight:700;color:var(--dark)}
+  .subhandle-preview input{width:140px;padding:7px 9px;border:1px solid #d8e1db;border-radius:7px}
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="index.html"><span class="logo">♻</span><span><b>CleanMap</b><small>Clean Streets. Clean Feed.</small></span></a>
+  <nav>
+    <a href="index.html">Map</a>
+    <a href="contributions.html" id="navContributions" class="hidden">My Contributions</a>
+    <a href="profile.html">Profile</a>
+  </nav>
+  <button id="loginBtn" class="btn outline">Sign in with Google</button>
+</header>
+
+<main>
+<section class="panel" style="margin-top:26px;max-width:760px;margin-inline:auto">
+  <p class="eyebrow">ACCOUNT &amp; ROLE</p>
+  <h2>Profile, verification &amp; worker sub-handles</h2>
+  <p id="profileAuthHint" class="hint">Sign in with Google to edit your @handle, submit organisation verification, or link a worker sub-handle.</p>
+
+  <form id="profileForm" class="form hidden">
+    <label>Display name <i>*</i><input id="profName" required maxlength="80"></label>
+    <label>@handle <i>*</i><input id="profHandle" required maxlength="45" placeholder="e.g. vizagyouthorg"></label>
+    <label>Role
+      <select id="profRole">
+        <option value="citizen">Citizen / Individual</option>
+        <option value="organization">Organisation / Youth Group / Govt Body</option>
+        <option value="worker">Worker (Verify Sub-Handle)</option>
+      </select>
+    </label>
+
+    <div id="orgRoleBox" class="hidden">
+      <label>Category
+        <select id="orgCategory">
+          <option value="Youth Group">Youth Group</option>
+          <option value="Organisation">Organisation / NGO</option>
+          <option value="Government Body">Government Body</option>
+        </select>
+      </label>
+      <label>Organisation details<textarea id="orgDetails" rows="2"></textarea></label>
+      <label>Proof document (Registration, Govt letter, or Youth/ID proof)<input id="orgProofFile" type="file" accept="image/*,.pdf"></label>
+      <p class="hint" id="orgVerifyStatus">Status: Unverified</p>
+      <button type="button" id="submitOrgVerifyBtn" class="btn outline">Submit for Manual Verification</button>
+
+      <div style="margin-top:16px">
+        <div class="section-head">
+          <h3 style="margin:0;font-size:16px">Workers (@subhandle.<span id="orgSuffixDisplay">org</span>)</h3>
+          <button type="button" id="addWorkerBtn" class="btn light">+ Add worker</button>
+        </div>
+        <div id="workerListBox"></div>
+      </div>
+    </div>
+
+    <div id="workerRoleBox" class="hidden">
+      <p class="hint">Enter the sub-handle, password, and email created by your organisation. Your signed-in Google email must match.</p>
+      <label>Full worker sub-handle <i>*</i><input id="wkFullHandle" placeholder="e.g. santhosh.oceancleanup"></label>
+      <label>Worker email <i>*</i><input id="wkEmail" type="email"></label>
+      <label>Worker password <i>*</i><input id="wkPassword" type="password"></label>
+      <button type="button" id="verifyWorkerBtn" class="btn outline">Verify &amp; Link Worker</button>
+    </div>
+
+    <div class="actions">
+      <button type="submit" class="btn primary">Save Profile</button>
+    </div>
+  </form>
+</section>
+</main>
+
+<footer>
+  <span>© <span id="year"></span> CleanMap</span>
+  <span><a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms of Service</a></span>
+</footer>
+<dialog id="loginDialog"><button class="x" data-close="loginDialog">×</button><h2>Google sign-in</h2><p>Supabase OAuth is required to sign in.</p><button class="btn primary" data-close="loginDialog">Close</button></dialog>
+<div id="toast" role="status"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>window.CLEANMAP_SUPABASE={url:"https://orplmjsucmarrirngcgb.supabase.co",anonKey:"sb_publishable_IdP5xAVK7K4OaOlxuTb7yA_O4k8AFlO"};</script>
+<script src="js/config.js"></script>
+<script src="js/profile-page.js"></script>
+</body>
+</html>
