@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My Contributions | CleanMap</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .contrib-table{width:100%;border-collapse:collapse;font-size:13px;margin-top:12px}
+  .contrib-table th,.contrib-table td{border-bottom:1px solid var(--line);padding:8px 6px;text-align:left;vertical-align:middle}
+  .contrib-thumb{width:46px;height:36px;object-fit:cover;border-radius:5px}
+  .export-bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="index.html"><span class="logo">♻</span><span><b>CleanMap</b><small>Clean Streets. Clean Feed.</small></span></a>
+  <nav>
+    <a href="index.html">Map</a>
+    <a href="contributions.html" id="navContributions">My Contributions</a>
+    <a href="profile.html">Profile</a>
+  </nav>
+  <button id="loginBtn" class="btn outline">Sign in with Google</button>
+</header>
+
+<main>
+<section class="panel" style="margin-top:26px">
+  <div class="section-head">
+    <div><p class="eyebrow">PRIVATE ACCOUNT VIEW</p><h2>My contributions</h2></div>
+    <span class="pill" id="contribCountPill">Sign in required</span>
+  </div>
+  <p class="hint">Only your account's contributions (and linked workers if you are an organisation) are shown here. Check up to <b>4 rows</b> to build a social card, or check rows to export as <b>JSON</b>, <b>CSV/Excel</b>, or <b>PDF</b>.</p>
+
+  <div id="contributionsTableContainer" style="overflow-x:auto">
+    <p class="hint">Sign in with Google to view your contributions.</p>
+  </div>
+
+  <div id="contribActionsWrap" class="export-bar hidden">
+    <button id="makeCardBtn" class="btn primary" type="button">Create Social Card (Max 4 checked)</button>
+    <button id="exportJsonBtn" class="btn outline" type="button">Download JSON</button>
+    <button id="exportCsvBtn" class="btn outline" type="button">Download CSV / Excel</button>
+    <button id="exportPdfBtn" class="btn outline" type="button">Download PDF</button>
+  </div>
+
+  <div id="cardOutputWrap" class="hidden" style="margin-top:14px">
+    <canvas id="shareCardCanvas" width="1080" height="1080" style="max-width:360px;width:100%;border-radius:10px;border:1px solid var(--line)"></canvas>
+    <div style="margin-top:8px"><a id="downloadCardLink" class="btn primary" download="cleanmap-impact-card.png">Download Card PNG</a></div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <span>© <span id="year"></span> CleanMap</span>
+  <span><a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms of Service</a></span>
+</footer>
+<dialog id="loginDialog"><button class="x" data-close="loginDialog">×</button><h2>Google sign-in</h2><p>Supabase OAuth is required to sign in.</p><button class="btn primary" data-close="loginDialog">Close</button></dialog>
+<div id="toast" role="status"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>window.CLEANMAP_SUPABASE={url:"https://orplmjsucmarrirngcgb.supabase.co",anonKey:"sb_publishable_IdP5xAVK7K4OaOlxuTb7yA_O4k8AFlO"};</script>
+<script src="js/config.js"></script>
+<script src="js/contributions-page.js"></script>
+</body>
+</html>
