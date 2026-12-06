@@ -1,11 +1,65 @@
-/* CleanMap Standalone Social Impact Card Builder (Zero modifications to app.js) */
+/* CleanMap Standalone Social Impact Card Builder with Per-Row Pin QR Codes */
 (() => {
   "use strict";
 
   const LOCAL_KEY = "cleanmap_v1_1_sites";
   const MAX_ROWS = 4;
+  const QR_LIB_URL = "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js";
 
-  // 1. Inject self-contained styles for the floating button & card studio modal
+  // 1. Ensure lightweight QR generator library is available
+  function ensureQrLib() {
+    if (window.qrcode) return Promise.resolve(window.qrcode);
+    return new Promise((resolve, reject) => {
+      const existing = document.querySelector(`script[src="${QR_LIB_URL}"]`);
+      if (existing) {
+        existing.addEventListener("load", () => resolve(window.qrcode));
+        return;
+      }
+      const s = document.createElement("script");
+      s.src = QR_LIB_URL;
+      s.onload = () => resolve(window.qrcode);
+      s.onerror = () => reject(new Error("QR library failed to load"));
+      document.head.appendChild(s);
+    });
+  }
+
+  // Draw crisp vector-style QR code directly onto the canvas (no CORS issues)
+  function drawQrOnCanvas(ctx, url, x, y, size) {
+    if (!window.qrcode) return;
+    try {
+      const qr = window.qrcode(0, "M");
+      qr.addData(url);
+      qr.make();
+      const count = qr.getModuleCount();
+      const pad = 6;
+      const cell = (size - pad * 2) / count;
+
+      // White quiet-zone background for reliable camera scanning
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(x, y, size, size);
+      ctx.strokeStyle = "#d8e1db";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x, y, size, size);
+
+      ctx.fillStyle = "#18251f";
+      for (let r = 0; r < count; r++) {
+        for (let c = 0; c < count; c++) {
+          if (qr.isDark(r, c)) {
+            ctx.fillRect(
+              Math.round(x + pad + c * cell),
+              Math.round(y + pad + r * cell),
+              Math.ceil(cell),
+              Math.ceil(cell)
+            );
+          }
+        }
+      }
+    } catch (e) {
+      console.warn("QR render skipped:", e);
+    }
+  }
+
+  // 2. Inject self-contained styles
   const style = document.createElement("style");
   style.textContent = `
     #cmCardLauncher {
@@ -16,11 +70,11 @@
     }
     #cmCardLauncher:hover { background: #105d3a; }
     #cmCardStudio {
-      width: min(760px, calc(100% - 24px)); border: 0; border-radius: 14px;
+      width: min(780px, calc(100% - 24px)); border: 0; border-radius: 14px;
       padding: 22px; box-shadow: 0 20px 60px rgba(0,0,0,0.28);
     }
     #cmCardStudio::backdrop { background: rgba(16, 32, 23, 0.65); }
-    .cm-studio-grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 18px; margin-top: 12px; }
+    .cm-studio-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 18px; margin-top: 12px; }
     .cm-row-list { max-height: 360px; overflow-y: auto; border: 1px solid #e2e9e4; border-radius: 10px; }
     .cm-row-item {
       display: flex; align-items: center; gap: 10px; padding: 9px 10px;
@@ -33,7 +87,7 @@
       padding: 12px; text-align: center;
     }
     .cm-preview-box canvas {
-      width: 100%; max-width: 300px; border-radius: 8px;
+      width: 100%; max-width: 320px; border-radius: 8px;
       box-shadow: 0 4px 16px rgba(0,0,0,0.12);
     }
     .cm-studio-controls { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
@@ -44,7 +98,7 @@
   `;
   document.head.appendChild(style);
 
-  // 2. Inject launcher button & dialog markup
+  // 3. Inject launcher button & studio modal
   const launcher = document.createElement("button");
   launcher.id = "cmCardLauncher";
   launcher.type = "button";
@@ -61,8 +115,8 @@
       </div>
       <button type="button" id="cmCloseStudio" style="border:0;background:none;font-size:24px;cursor:pointer;color:#68756e">×</button>
     </div>
-    <p id="cmStudioSub" style="font-size:13px;color:#68756e;margin:6px 0 12px">
-      Select up to <b>4 rows</b> from your contributions to generate a shareable card.
+    <p style="font-size:13px;color:#68756e;margin:6px 0 12px">
+      Select up to <b>4 rows</b>. Each row automatically includes a scannable QR code linking straight to that pin on CleanMap.
     </p>
     <div class="cm-studio-controls">
       <input type="text" id="cmOrgTitleInput" placeholder="Header / @handle (e.g. @arakuyouth)" maxlength="40">
@@ -70,7 +124,7 @@
         <option value="square">Square Post (1080 × 1080)</option>
         <option value="story">Vertical Story (1080 × 1920)</option>
       </select>
-      <button type="button" id="cmRenderCardBtn" class="btn primary">Generate Card</button>
+      <button type="button" id="cmRenderCardBtn" class="btn primary">Refresh Card</button>
     </div>
     <div class="cm-studio-grid">
       <div class="cm-row-list" id="cmStudioRows"></div>
@@ -102,7 +156,11 @@
     return standaloneSupabase;
   }
 
-  // 3. Fetch logged-in user's contributions from Supabase (with local fallback)
+  function buildPinUrl(pinId) {
+    return `${location.origin}${location.pathname}?pin=${encodeURIComponent(pinId)}`;
+  }
+
+  // 4. Load user contributions from Supabase (or localStorage fallback)
   async function loadUserContributions() {
     const sb = getClient();
     const rows = [];
@@ -129,7 +187,7 @@
           coords: `${Number(s.lat).toFixed(5)}, ${Number(s.lng).toFixed(5)}`,
           photo: s.initial_photo_path || "",
           date: new Date(s.created_at).toLocaleDateString(),
-          pinUrl: `${location.origin}${location.pathname}?pin=${encodeURIComponent(s.id)}`
+          pinUrl: buildPinUrl(s.id)
         });
       });
 
@@ -140,11 +198,10 @@
           coords: u.sites ? `${Number(u.sites.lat).toFixed(5)}, ${Number(u.sites.lng).toFixed(5)}` : "",
           photo: u.photo_path || "",
           date: new Date(u.created_at).toLocaleDateString(),
-          pinUrl: `${location.origin}${location.pathname}?pin=${encodeURIComponent(u.site_id)}`
+          pinUrl: buildPinUrl(u.site_id)
         });
       });
     } else {
-      // Fallback to localStorage demo records if not signed in
       let localSites = [];
       try { localSites = JSON.parse(localStorage.getItem(LOCAL_KEY) || "[]"); } catch (e) {}
       localSites.forEach(s => {
@@ -154,7 +211,7 @@
           coords: `${Number(s.lat).toFixed(5)}, ${Number(s.lng).toFixed(5)}`,
           photo: s.photo || "",
           date: s.created || "",
-          pinUrl: `${location.origin}${location.pathname}`
+          pinUrl: buildPinUrl(s.id)
         });
       });
     }
@@ -184,7 +241,7 @@
       cb.addEventListener("change", () => {
         if (box.querySelectorAll(".cm-pick-row:checked").length > MAX_ROWS) {
           cb.checked = false;
-          alert(`Select at most ${MAX_ROWS} rows so the card stays sharp and readable.`);
+          alert(`Select at most ${MAX_ROWS} rows so QR codes and photos stay large enough to scan.`);
         } else {
           drawImpactCard();
         }
@@ -194,8 +251,10 @@
     drawImpactCard();
   }
 
-  // 4. High-resolution Canvas Card Renderer
+  // 5. Render Canvas Card with Row Photo (Left), Details (Center), and QR Code (Right)
   async function drawImpactCard() {
+    await ensureQrLib().catch(() => {});
+
     const isStory = $("cmCardFormat").value === "story";
     const canvas = $("cmImpactCanvas");
     canvas.width = 1080;
@@ -209,37 +268,46 @@
     ctx.fillStyle = "#f4faf6";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Top Brand Header
-    const headerH = isStory ? 240 : 165;
+    // Top Brand Header + Scan Instruction Banner
+    const headerH = isStory ? 260 : 182;
     ctx.fillStyle = "#16784b";
     ctx.fillRect(0, 0, canvas.width, headerH);
 
     ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 46px system-ui, -apple-system, sans-serif";
-    ctx.fillText("CleanMap · Proof of Work", 52, isStory ? 105 : 74);
+    ctx.font = "bold 44px system-ui, -apple-system, sans-serif";
+    ctx.fillText("CleanMap · Proof of Work", 48, isStory ? 96 : 66);
 
     const orgLabel = $("cmOrgTitleInput").value.trim() || "Community Environmental Action";
     ctx.fillStyle = "#d5f2e3";
-    ctx.font = "600 26px system-ui, -apple-system, sans-serif";
-    ctx.fillText(orgLabel, 52, isStory ? 158 : 120);
+    ctx.font = "600 24px system-ui, -apple-system, sans-serif";
+    ctx.fillText(orgLabel, 48, isStory ? 144 : 106);
 
-    // Render up to 4 proof rows
-    const startY = headerH + 36;
-    const rowH = isStory ? 350 : 192;
-    const gap = isStory ? 28 : 18;
+    // Clear instruction explaining how to open the non-clickable social image links
+    ctx.fillStyle = "#105d3a";
+    ctx.fillRect(0, headerH - 46, canvas.width, 46);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "600 19px system-ui, -apple-system, sans-serif";
+    ctx.fillText("📷 Scan any QR code on the right to view the live pin & photos on CleanMaps", 48, headerH - 16);
+
+    // Rows
+    const startY = headerH + 26;
+    const rowH = isStory ? 345 : 186;
+    const gap = isStory ? 26 : 16;
 
     for (let i = 0; i < picked.length; i++) {
       const item = picked[i];
       const y = startY + i * (rowH + gap);
 
+      // Row Card Container
       ctx.fillStyle = "#ffffff";
-      ctx.fillRect(48, y, canvas.width - 96, rowH);
+      ctx.fillRect(44, y, canvas.width - 88, rowH);
       ctx.strokeStyle = "#cfe3d7";
       ctx.lineWidth = 2;
-      ctx.strokeRect(48, y, canvas.width - 96, rowH);
+      ctx.strokeRect(44, y, canvas.width - 88, rowH);
 
-      const imgW = isStory ? 290 : 210;
-      const imgH = rowH - 32;
+      // Left: Site Photo Thumbnail
+      const imgW = isStory ? 260 : 186;
+      const imgH = rowH - 28;
       if (item.photo) {
         try {
           const img = await new Promise((res, rej) => {
@@ -249,31 +317,50 @@
             im.onerror = rej;
             im.src = item.photo;
           });
-          ctx.drawImage(img, 64, y + 16, imgW, imgH);
+          ctx.drawImage(img, 58, y + 14, imgW, imgH);
         } catch (e) {}
       }
 
-      const textX = 64 + imgW + 26;
+      // Right: Scannable QR Code + "Scan to view" caption
+      const qrSize = isStory ? 185 : 126;
+      const qrX = canvas.width - 44 - qrSize - 18;
+      const qrY = y + (isStory ? 54 : 14);
+      drawQrOnCanvas(ctx, item.pinUrl, qrX, qrY, qrSize);
+
+      ctx.fillStyle = "#105d3a";
+      ctx.font = `bold ${isStory ? 17 : 13}px system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.fillText("Scan to view", qrX + qrSize / 2, qrY + qrSize + (isStory ? 24 : 18));
+      ctx.textAlign = "left";
+
+      // Center: Location Name, Status, Coordinates
+      const textX = 58 + imgW + 22;
+      const maxTextWidth = qrX - textX - 16;
+      const titleText = item.title.length > 26 ? item.title.slice(0, 25) + "…" : item.title;
+
       ctx.fillStyle = "#18251f";
-      ctx.font = `bold ${isStory ? 32 : 26}px system-ui, sans-serif`;
-      ctx.fillText(item.title.slice(0, 32), textX, y + (isStory ? 68 : 52));
+      ctx.font = `bold ${isStory ? 30 : 24}px system-ui, sans-serif`;
+      ctx.fillText(titleText, textX, y + (isStory ? 68 : 48), maxTextWidth);
 
       ctx.fillStyle = item.stage.includes("Cleaned") ? "#16784b" : "#b83b34";
-      ctx.font = `bold ${isStory ? 24 : 20}px system-ui, sans-serif`;
-      ctx.fillText(`${item.stage}  ·  ${item.date}`, textX, y + (isStory ? 118 : 90));
+      ctx.font = `bold ${isStory ? 23 : 19}px system-ui, sans-serif`;
+      ctx.fillText(`${item.stage} · ${item.date}`, textX, y + (isStory ? 116 : 84), maxTextWidth);
 
       ctx.fillStyle = "#53645a";
-      ctx.font = `${isStory ? 22 : 18}px system-ui, sans-serif`;
-      ctx.fillText(`GPS: ${item.coords}`, textX, y + (isStory ? 166 : 126));
-      ctx.fillText("Verify live pin: cleanmaps.rugreet.in", textX, y + (isStory ? 210 : 158));
+      ctx.font = `${isStory ? 21 : 17}px system-ui, sans-serif`;
+      ctx.fillText(`GPS: ${item.coords}`, textX, y + (isStory ? 162 : 118), maxTextWidth);
+
+      ctx.fillStyle = "#68756e";
+      ctx.font = `${isStory ? 18 : 15}px system-ui, sans-serif`;
+      ctx.fillText("Verified record on cleanmaps.rugreet.in", textX, y + (isStory ? 204 : 150), maxTextWidth);
     }
 
-    // Footer Strip
+    // Bottom Footer Strip
     ctx.fillStyle = "#105d3a";
-    ctx.fillRect(0, canvas.height - 64, canvas.width, 64);
+    ctx.fillRect(0, canvas.height - 60, canvas.width, 60);
     ctx.fillStyle = "#ffffff";
-    ctx.font = "600 20px system-ui, sans-serif";
-    ctx.fillText("Clean Streets. Clean Feed.  |  cleanmaps.rugreet.in", 52, canvas.height - 25);
+    ctx.font = "600 19px system-ui, sans-serif";
+    ctx.fillText("Clean Streets. Clean Feed.  |  Scan QR codes to verify on cleanmaps.rugreet.in", 48, canvas.height - 23);
 
     $("cmDownloadPng").href = canvas.toDataURL("image/png");
   }
@@ -295,7 +382,7 @@
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({
           title: "CleanMap Proof of Work",
-          text: "Verified street cleanup record on CleanMap (cleanmaps.rugreet.in)",
+          text: "Scan the QR codes on the card to view verified cleanup pins on CleanMaps (cleanmaps.rugreet.in)",
           files: [file]
         });
       } else {
