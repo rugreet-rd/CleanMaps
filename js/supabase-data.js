@@ -7,40 +7,20 @@
   CM.configureSupabase = function configureSupabase() {
     const cfg = CONFIG.SUPABASE || {};
     if (cfg.url && cfg.anonKey && window.supabase) {
-      STATE.supabaseClient = window.supabase.createClient(cfg.url, cfg.anonKey, {
-        auth: {
-          persistSession: true,
-          autoRefreshToken: true,
-          detectSessionInUrl: true,
-          storage: window.localStorage
-        }
-      });
-
+      STATE.supabaseClient = window.supabase.createClient(cfg.url, cfg.anonKey);
       STATE.supabaseClient.auth.getSession().then(({ data }) => {
         CM.handleAuthStateChange(data?.session || null);
       });
-
       STATE.supabaseClient.auth.onAuthStateChange((_event, session) => {
         CM.handleAuthStateChange(session || null);
       });
     }
   };
 
-  CM.ensureRestoredSession = async function ensureRestoredSession() {
-    if (!STATE.supabaseClient) return null;
-    if (STATE.currentUser) return STATE.currentUser;
-    const { data } = await STATE.supabaseClient.auth.getSession();
-    if (data?.session?.user) {
-      STATE.currentUser = data.session.user;
-      await CM.handleAuthStateChange(data.session);
-    }
-    return STATE.currentUser;
-  };
-
   CM.imageData = function imageData(file, max = 1400, quality = 0.72) {
     return new Promise((resolve, reject) => {
       if (!file || !file.type.startsWith("image/")) {
-        return reject(new Error("Please capture a valid camera image."));
+        return reject(new Error("Please choose a valid image file."));
       }
       const reader = new FileReader();
       reader.onerror = () => reject(new Error("Could not read image file."));
@@ -135,15 +115,7 @@
       historyBySite[u.site_id].push({
         id: u.id,
         type: (u.update_kind === "cleanup" || u.stage) ? "cleanup" : "condition",
-        stage: u.stage || null,
-        title:
-          u.update_kind === "cleanup" || u.stage
-            ? u.stage === "before"
-              ? "Cleanup Stage 1: Before"
-              : u.stage === "mid"
-                ? "Cleanup Stage 2: Mid-Progress"
-                : "Cleanup Stage 3: After (Cleaned)"
-            : "Site condition update",
+        title: (u.update_kind === "cleanup" || u.stage) ? "Before / Mid / After cleanup" : "Site condition update",
         condition: u.condition || (u.stage === "after" ? "cleaned" : "reported"),
         photo: u.photo_path,
         stages: u.stages || null,
@@ -197,22 +169,27 @@
     }
   };
 
-  $("loginBtn")?.addEventListener("click", async () => {
-    if (!STATE.supabaseClient) {
-      return toast("Supabase client not configured.");
-    }
-    if (STATE.currentUser) {
-      const { error } = await STATE.supabaseClient.auth.signOut();
-      if (error) return toast(error.message);
-      STATE.currentUser = null;
-      await CM.handleAuthStateChange(null);
-      toast("Signed out.");
-      return;
-    }
-    const { error } = await STATE.supabaseClient.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: location.origin + location.pathname }
+  // Wire login button inside Profile sheet
+  const loginBtn = $("loginBtn");
+  if (loginBtn) {
+    loginBtn.addEventListener("click", async () => {
+      if (!STATE.supabaseClient) {
+        toast("Supabase client not configured.");
+        return;
+      }
+      if (STATE.currentUser) {
+        const { error } = await STATE.supabaseClient.auth.signOut();
+        if (error) return toast(error.message);
+        STATE.currentUser = null;
+        await CM.handleAuthStateChange(null);
+        toast("Signed out.");
+        return;
+      }
+      const { error } = await STATE.supabaseClient.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: location.origin + location.pathname }
+      });
+      if (error) toast(error.message);
     });
-    if (error) toast(error.message);
-  });
+  }
 })();
