@@ -108,7 +108,7 @@
       if (infoEl) infoEl.textContent = "Sign in with Google to publish pins, post cleanup updates, and claim your @handle.";
       formEl?.classList.add("hidden");
       return;
-    }
+    };
 
     if (loginBtn) loginBtn.textContent = "Sign out";
     if (infoEl) infoEl.textContent = `Signed in as ${STATE.currentUser.email || "Google user"}`;
