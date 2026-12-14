@@ -95,19 +95,19 @@
       formEl?.classList.add("hidden");
     }
   };
-      CM.prepareProfileSheet = async function prepareProfileSheet() {
-    if (typeof CM.ensureRestoredSession === "function") {
-      await CM.ensureRestoredSession();
-    }
-    const loginBtn = $("loginBtn");
-    const infoEl = $("authAccountInfo");
-    const formEl = $("profileForm");
+      
+        CM.prepareProfileSheet = async function prepareProfileSheet() {
+    if (!STATE.currentUser) return;
+    await loadCurrentUserProfile();
+    await fetchOrgWorkers();
 
-    if (!STATE.currentUser) {
-      if (loginBtn) loginBtn.textContent = "Sign in with Google";
-      if (infoEl) infoEl.textContent = "Sign in with Google to publish pins, post cleanup updates, and claim your @handle.";
-      formEl?.classList.add("hidden");
-      return;
+    const prof = STATE.profilesMap[STATE.currentUser.id] || {
+      displayName: STATE.currentUser.user_metadata?.full_name || "",
+      handle: cleanHandle((STATE.currentUser.email || "").split("@")[0]),
+      role: "citizen",
+      orgCategory: "Youth Group",
+      orgDetails: "",
+      verified: false
     };
 
     if (loginBtn) loginBtn.textContent = "Sign out";
