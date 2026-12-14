@@ -1,11 +1,6 @@
 (() => {
   "use strict";
 
-      SUPABASE: window.CLEANMAP_SUPABASE || {
-      url: "https://orplmjsucmarrirngcgb.supabase.co",
-      anonKey: "sb_publishable_IdP5xAVK7K4OaOlxuTb7yA_O4k8AFlO"
-    }
-
   const CM = (window.CleanMap = window.CleanMap || {});
 
   CM.CONFIG = {
