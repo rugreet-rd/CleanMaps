@@ -95,8 +95,8 @@
       formEl?.classList.add("hidden");
     }
   };
-      
-        CM.prepareProfileSheet = async function prepareProfileSheet() {
+
+  CM.prepareProfileSheet = async function prepareProfileSheet() {
     if (!STATE.currentUser) return;
     await loadCurrentUserProfile();
     await fetchOrgWorkers();
@@ -109,14 +109,6 @@
       orgDetails: "",
       verified: false
     };
-
-    if (loginBtn) loginBtn.textContent = "Sign out";
-    if (infoEl) infoEl.textContent = `Signed in as ${STATE.currentUser.email || "Google user"}`;
-    formEl?.classList.remove("hidden");
-
-    await loadCurrentUserProfile();
-    await fetchOrgWorkers();
-
 
     if ($("profName")) $("profName").value = prof.displayName || "";
     if ($("profHandle")) $("profHandle").value = prof.handle || "";
