@@ -14,7 +14,7 @@
     DEFAULT_ZOOM: 9,
     SUPABASE: window.CLEANMAP_SUPABASE || {
       url: "https://orplmjsucmarrirngcgb.supabase.co",
-      anonKey: ""
+      anonKey: "sb_publishable_IdP5xAVK7K4OaOlxuTb7yA_O4k8AFlO"
     }
   };
 
