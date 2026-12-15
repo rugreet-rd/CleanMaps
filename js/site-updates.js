@@ -20,268 +20,6 @@
     return { id: null, name: "Community contributor", handle: "" };
   }
 
-  function getMaxMeters() {
-    const val = Number(CONFIG?.MAX_GPS_RADIUS_METERS);
-    return Number.isFinite(val) && val > 0 ? val : 50;
-  }
-
-  function getDevicePositionOnce() {
-    return new Promise((resolve, reject) => {
-      if (!navigator.geolocation) {
-        return reject(new Error("GPS is unavailable on this device."));
-      }
-      navigator.geolocation.getCurrentPosition(
-        pos => resolve(pos.coords),
-        err => {
-          if (err && err.code === 1) {
-            reject(new Error("Location permission denied. Enable GPS to check range."));
-          } else {
-            reject(new Error("Could not get your GPS location. Try again."));
-          }
-        },
-        { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
-      );
-    });
-  }
-
-  async function checkPinProximity(site, { mode = "click" } = {}) {
-    const maxMeters = getMaxMeters();
-    const outOfRangeMsg =
-      mode === "upload"
-        ? "You're out of range from the pin location."
-        : "Pin is out of range from your location.";
-
-    if (typeof CM.verifyWithinRadius === "function") {
-      try {
-        return await CM.verifyWithinRadius(site.lat, site.lng, maxMeters);
-      } catch (err) {
-        if (err && /permission|unavailable|signal/i.test(err.message || "")) {
-          throw err;
-        }
-        const detail = err && err.message ? ` (${err.message})` : "";
-        throw new Error(`${outOfRangeMsg}${detail}`);
-      }
-    }
-
-    const coords = await getDevicePositionOnce();
-    if (typeof CM.distanceMeters === "function") {
-      const dist = CM.distanceMeters(coords.latitude, coords.longitude, site.lat, site.lng);
-      if (dist > maxMeters) {
-        throw new Error(`${outOfRangeMsg} (${Math.round(dist)}m away; max ${maxMeters}m).`);
-      }
-      return { distance: Math.round(dist) };
-    }
-
-    return { distance: 0 };
-  }
-
-  function getCleanupStageProgress(site) {
-    const cleanupEvents = (site.history || [])
-      .filter(h => h.type === "cleanup" || h.stage)
-      .slice()
-      .sort((a, b) => (a.created || 0) - (b.created || 0));
-
-    let currentCycle = { before: null, mid: null, after: null };
-
-    cleanupEvents.forEach(ev => {
-      if (ev.stages && ev.stages.before && ev.stages.mid && ev.stages.after) {
-        currentCycle = {
-          before: ev.stages.before,
-          mid: ev.stages.mid,
-          after: ev.stages.after
-        };
-      } else if (ev.stage === "before") {
-        currentCycle = { before: ev.photo, mid: null, after: null };
-      } else if (ev.stage === "mid" && currentCycle.before) {
-        currentCycle.mid = ev.photo;
-      } else if (ev.stage === "after" && currentCycle.before && currentCycle.mid) {
-        currentCycle.after = ev.photo;
-      }
-    });
-
-    if (currentCycle.before && currentCycle.mid && currentCycle.after) {
-      return { before: null, mid: null, after: null, nextStage: "before" };
-    }
-    if (!currentCycle.before) {
-      return { ...currentCycle, nextStage: "before" };
-    }
-    if (!currentCycle.mid) {
-      return { ...currentCycle, nextStage: "mid" };
-    }
-    return { ...currentCycle, nextStage: "after" };
-  }
-
-  function renderSequentialCleanupUI(site) {
-    const wrap = $("cleanupWrap");
-    if (!wrap) return;
-
-    const progress = getCleanupStageProgress(site);
-    const next = progress.nextStage;
-
-    wrap.innerHTML = `
-      <h3>Before / Mid / After Cleanup</h3>
-      <p class="sheet-hint">
-        Stages unlock sequentially on site (within ${getMaxMeters()}m GPS) using direct camera capture:
-        <b>1. Before</b> → <b>2. Mid</b> → <b>3. After</b>.
-      </p>
-
-      <div class="stage-grid" style="margin-bottom:10px">
-        <div class="info-card" style="padding:8px;margin:0;text-align:center">
-          <strong style="font-size:12px">1. Before</strong>
-          ${
-            progress.before
-              ? `<img src="${esc(progress.before)}" alt="Before" style="width:100%;height:70px;object-fit:cover;border-radius:6px;margin-top:4px" /><div style="font-size:11px;color:#188038;font-weight:700">✓ Uploaded</div>`
-              : `<div style="font-size:11px;color:#d93025;margin-top:6px">${next === "before" ? "Ready now" : "Pending"}</div>`
-          }
-        </div>
-        <div class="info-card" style="padding:8px;margin:0;text-align:center">
-          <strong style="font-size:12px">2. Mid</strong>
-          ${
-            progress.mid
-              ? `<img src="${esc(progress.mid)}" alt="Mid" style="width:100%;height:70px;object-fit:cover;border-radius:6px;margin-top:4px" /><div style="font-size:11px;color:#188038;font-weight:700">✓ Uploaded</div>`
-              : `<div style="font-size:11px;color:${next === "mid" ? "#d93025" : "#5f6368"};margin-top:6px">${next === "mid" ? "Ready now" : "Locked until Before"}</div>`
-          }
-        </div>
-        <div class="info-card" style="padding:8px;margin:0;text-align:center">
-          <strong style="font-size:12px">3. After</strong>
-          ${
-            progress.after
-              ? `<img src="${esc(progress.after)}" alt="After" style="width:100%;height:70px;object-fit:cover;border-radius:6px;margin-top:4px" /><div style="font-size:11px;color:#188038;font-weight:700">✓ Uploaded</div>`
-              : `<div style="font-size:11px;color:${next === "after" ? "#d93025" : "#5f6368"};margin-top:6px">${next === "after" ? "Ready now" : "Locked until Mid"}</div>`
-          }
-        </div>
-      </div>
-
-      <form id="stageUploadForm" class="sheet-form">
-        <label>Carried out by
-          <select id="cleanupActor">
-            <option value="Public / community">Public / community</option>
-            <option value="Verified organisation / youth / govt">Verified organisation / youth / govt</option>
-          </select>
-        </label>
-
-        <label class="camera-upload-box">
-          <span>📷 Capture <b>${next.toUpperCase()}</b> Photo via Camera (within ${getMaxMeters()}m) <i>*</i></span>
-          <input id="activeStageCameraInput" type="file" accept="image/*" capture="environment" required />
-        </label>
-        <div id="activeStagePreview" class="photo-preview"></div>
-
-        <div class="sheet-actions">
-          <button type="button" id="cancelCleanupBtn" class="btn light">Close</button>
-          <button type="submit" class="btn primary">Upload ${next.toUpperCase()} Photo</button>
-        </div>
-      </form>
-    `;
-
-    $("cancelCleanupBtn").onclick = () => {
-      activeCleanupSiteId = null;
-      wrap.classList.add("hidden");
-    };
-
-    const camInput = $("activeStageCameraInput");
-    camInput.addEventListener("change", async () => {
-      const file = camInput.files[0];
-      $("activeStagePreview").innerHTML = "";
-      if (!file) return;
-      try {
-        await checkPinProximity(site, { mode: "upload" });
-        const preview = await CM.imageData(file, 1200, 0.68);
-        $("activeStagePreview").innerHTML = `<img src="${preview}" alt="${next} preview" />`;
-      } catch (err) {
-        camInput.value = "";
-        toast(err.message);
-      }
-    });
-
-    $("stageUploadForm").addEventListener("submit", async e => {
-      e.preventDefault();
-      const file = camInput.files[0];
-      if (!file) return toast(`Capture the ${next.toUpperCase()} photo using your camera.`);
-
-      try {
-        await checkPinProximity(site, { mode: "upload" });
-        const compressed = await CM.imageData(file, 1200, 0.68);
-        const actor = activeActorMeta();
-        const nowTs = Date.now();
-        const isFinalAfter = next === "after";
-        const newCondition = isFinalAfter ? "cleaned" : "reported";
-
-        if (STATE.supabaseClient) {
-          if (typeof CM.ensureRestoredSession === "function") {
-            await CM.ensureRestoredSession();
-          }
-          if (!STATE.currentUser) {
-            CM.openSheet("profileSheet");
-            return toast("Sign in under Your Profile to upload cleanup stages.");
-          }
-
-          const photoUrl = await CM.uploadPhotoToSupabase(compressed, STATE.currentUser.id);
-          const stageMap = isFinalAfter
-            ? { before: progress.before, mid: progress.mid, after: photoUrl }
-            : null;
-
-          const { error: insErr } = await STATE.supabaseClient.from("site_updates").insert({
-            site_id: site.id,
-            update_kind: "cleanup",
-            stage: next,
-            condition: newCondition,
-            photo_path: photoUrl,
-            stages: stageMap,
-            actor_label: $("cleanupActor")?.value || "",
-            submitted_by: STATE.currentUser.id,
-            submitted_by_name: actor.name,
-            submitted_by_handle: actor.handle
-          });
-          if (insErr) throw insErr;
-
-          if (isFinalAfter) {
-            await STATE.supabaseClient.from("sites").update({ status: "cleaned" }).eq("id", site.id);
-          }
-
-          const siteId = site.id;
-          await CM.loadSitesFromSupabase();
-          CM.openSiteDetail(siteId);
-          if (!isFinalAfter) {
-            $("openCleanupFormBtn")?.click();
-          }
-          toast(`${next.toUpperCase()} photo uploaded! ${isFinalAfter ? "Site marked Cleaned." : "Next stage unlocked."}`);
-        } else {
-          site.history = site.history || [];
-          site.history.push({
-            id: uid("CL-"),
-            type: "cleanup",
-            stage: next,
-            title:
-              next === "before"
-                ? "Cleanup Stage 1: Before"
-                : next === "mid"
-                  ? "Cleanup Stage 2: Mid-Progress"
-                  : "Cleanup Stage 3: After (Cleaned)",
-            condition: newCondition,
-            photo: compressed,
-            stages: isFinalAfter ? { before: progress.before, mid: progress.mid, after: compressed } : null,
-            by: actor.name,
-            byHandle: actor.handle,
-            byId: actor.id,
-            time: timeStr(nowTs),
-            created: nowTs
-          });
-          if (isFinalAfter) site.status = "cleaned";
-          saveJson(CONFIG.SITES_KEY, STATE.sites);
-          CM.renderMapPins();
-          if (typeof CM.renderContributionsTable === "function") CM.renderContributionsTable();
-          CM.openSiteDetail(site.id);
-          if (!isFinalAfter) {
-            $("openCleanupFormBtn")?.click();
-          }
-          toast(`${next.toUpperCase()} photo saved!`);
-        }
-      } catch (err) {
-        toast(err.message || "You're out of range from the pin location.");
-      }
-    });
-  }
-
   function renderHistoryMarkup(site) {
     const sorted = (site.history || [])
       .slice()
@@ -295,11 +33,7 @@
       .map(h => {
         const statusText =
           h.type === "cleanup"
-            ? h.stage === "before"
-              ? "Stage 1: Before cleanup"
-              : h.stage === "mid"
-                ? "Stage 2: Mid cleanup (After pending)"
-                : "Stage 3: After cleanup (Cleaned)"
+            ? "Before / Mid / After cleanup logged"
             : h.condition === "cleaned"
               ? "Status update: Cleaned"
               : "Status update: Not cleaned";
@@ -342,14 +76,6 @@
       $("detailTitle").textContent = site.name;
     }
 
-    const progress = getCleanupStageProgress(site);
-    const stageBtnLabel =
-      progress.nextStage === "before"
-        ? "🧹 Start Cleanup (Before)"
-        : progress.nextStage === "mid"
-          ? "🧹 Continue Cleanup (Mid)"
-          : "🧹 Finish Cleanup (After)";
-
     const body = $("siteDetailsBody");
     if (body) {
       body.innerHTML = `
@@ -364,19 +90,14 @@
         </div>
         <div class="detail-actions">
           <button type="button" class="btn primary" id="openUpdateFormBtn">＋ Update Status</button>
-          <button type="button" class="btn outline" id="openCleanupFormBtn">${stageBtnLabel}</button>
+          <button type="button" class="btn outline" id="openCleanupFormBtn">🧹 Before / Mid / After</button>
           <button type="button" class="btn light" id="shareSitePinBtn">🔗 Share</button>
         </div>
         <h3 style="font-size:14px;margin:10px 0 6px">Site Timeline</h3>
         ${renderHistoryMarkup(site)}
       `;
 
-      $("openUpdateFormBtn").onclick = async () => {
-        try {
-          await checkPinProximity(site, { mode: "click" });
-        } catch (err) {
-          return toast(err.message);
-        }
+      $("openUpdateFormBtn").onclick = () => {
         activeUpdateSiteId = site.id;
         activeCleanupSiteId = null;
         $("cleanupWrap")?.classList.add("hidden");
@@ -386,16 +107,12 @@
         $("updateWrap")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       };
 
-      $("openCleanupFormBtn").onclick = async () => {
-        try {
-          await checkPinProximity(site, { mode: "click" });
-        } catch (err) {
-          return toast(err.message);
-        }
+      $("openCleanupFormBtn").onclick = () => {
         activeCleanupSiteId = site.id;
         activeUpdateSiteId = null;
         $("updateWrap")?.classList.add("hidden");
-        renderSequentialCleanupUI(site);
+        $("cleanupForm")?.reset();
+        if ($("cleanupPreview")) $("cleanupPreview").innerHTML = "";
         $("cleanupWrap")?.classList.remove("hidden");
         $("cleanupWrap")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       };
@@ -430,20 +147,19 @@
     $("updateWrap")?.classList.add("hidden");
   });
 
+  $("cancelCleanupBtn")?.addEventListener("click", () => {
+    activeCleanupSiteId = null;
+    $("cleanupWrap")?.classList.add("hidden");
+  });
+
   $("updatePhoto")?.addEventListener("change", async () => {
     const file = $("updatePhoto").files[0];
     if ($("updatePreview")) $("updatePreview").innerHTML = "";
-    if (!file || !activeUpdateSiteId) return;
-
-    const site = STATE.sites.find(s => s.id === activeUpdateSiteId);
-    if (!site) return;
-
+    if (!file) return;
     try {
-      await checkPinProximity(site, { mode: "upload" });
       const url = await CM.imageData(file, 1200, 0.68);
       $("updatePreview").innerHTML = `<img src="${url}" alt="Status update preview" />`;
     } catch (err) {
-      $("updatePhoto").value = "";
       toast(err.message);
     }
   });
@@ -455,20 +171,15 @@
     if (!site) return;
 
     const file = $("updatePhoto").files[0];
-    if (!file) return toast("Capture a live photo using your camera.");
+    if (!file) return toast("Please capture or select a photo.");
 
     try {
-      await checkPinProximity(site, { mode: "upload" });
-
       const condition = $("updateCondition").value;
       const compressed = await CM.imageData(file, 1200, 0.68);
       const actor = activeActorMeta();
       const nowTs = Date.now();
 
       if (STATE.supabaseClient) {
-        if (typeof CM.ensureRestoredSession === "function") {
-          await CM.ensureRestoredSession();
-        }
         if (!STATE.currentUser) {
           CM.openSheet("profileSheet");
           return toast("Sign in under Your Profile to post updates.");
@@ -514,7 +225,88 @@
         toast("Site status update saved.");
       }
     } catch (err) {
-      toast(err.message || "You're out of range from the pin location.");
+      toast(err.message || "Could not publish status update.");
+    }
+  });
+
+  $("cleanupForm")?.addEventListener("submit", async e => {
+    e.preventDefault();
+    if (!activeCleanupSiteId) return;
+    const site = STATE.sites.find(s => s.id === activeCleanupSiteId);
+    if (!site) return;
+
+    const bFile = $("beforePhoto").files[0];
+    const mFile = $("midPhoto").files[0];
+    const aFile = $("afterPhoto").files[0];
+    if (!bFile || !mFile || !aFile) {
+      return toast("Before, Mid, and After photos are all required.");
+    }
+
+    try {
+      const [bImg, mImg, aImg] = await Promise.all([
+        CM.imageData(bFile, 1200, 0.68),
+        CM.imageData(mFile, 1200, 0.68),
+        CM.imageData(aFile, 1200, 0.68)
+      ]);
+      const actor = activeActorMeta();
+      const nowTs = Date.now();
+
+      if (STATE.supabaseClient) {
+        if (!STATE.currentUser) {
+          CM.openSheet("profileSheet");
+          return toast("Sign in under Your Profile to publish cleanup records.");
+        }
+        const [bUrl, mUrl, aUrl] = await Promise.all([
+          CM.uploadPhotoToSupabase(bImg, STATE.currentUser.id),
+          CM.uploadPhotoToSupabase(mImg, STATE.currentUser.id),
+          CM.uploadPhotoToSupabase(aImg, STATE.currentUser.id)
+        ]);
+
+        const { error: clErr } = await STATE.supabaseClient.from("site_updates").insert({
+          site_id: site.id,
+          update_kind: "cleanup",
+          stage: "after",
+          condition: "cleaned",
+          photo_path: aUrl,
+          stages: { before: bUrl, mid: mUrl, after: aUrl },
+          actor_label: $("cleanupActor")?.value || "",
+          submitted_by: STATE.currentUser.id,
+          submitted_by_name: actor.name,
+          submitted_by_handle: actor.handle
+        });
+        if (clErr) throw clErr;
+
+        await STATE.supabaseClient.from("sites").update({ status: "cleaned" }).eq("id", site.id);
+        const siteId = site.id;
+        $("cleanupWrap")?.classList.add("hidden");
+        await CM.loadSitesFromSupabase();
+        CM.openSiteDetail(siteId);
+        toast("Before / Mid / After cleanup published.");
+      } else {
+        site.history = site.history || [];
+        site.history.push({
+          id: uid("CL-"),
+          type: "cleanup",
+          title: "Before / Mid / After cleanup",
+          condition: "cleaned",
+          photo: aImg,
+          stages: { before: bImg, mid: mImg, after: aImg },
+          by: actor.name,
+          byHandle: actor.handle,
+          byId: actor.id,
+          time: timeStr(nowTs),
+          created: nowTs
+        });
+        site.status = "cleaned";
+        saveJson(CONFIG.SITES_KEY, STATE.sites);
+        $("cleanupWrap")?.classList.add("hidden");
+        CM.renderMapPins();
+        if (typeof CM.renderContributionsTable === "function") CM.renderContributionsTable();
+        CM.openSiteDetail(site.id);
+        toast("Cleanup record saved.");
+      }
+    } catch (err) {
+      toast(err.message || "Could not save cleanup record.");
     }
   });
 })();
