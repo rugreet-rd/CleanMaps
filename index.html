@@ -7,6 +7,8 @@
   <title>CleanMap | Clean Streets. Clean Feed.</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
   <link rel="stylesheet" href="style.css" />
+  <link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#16834a">
 </head>
 <body>
   <!-- Full-Viewport Locked App Shell -->
@@ -456,5 +458,13 @@
   <script src="js/contributions.js"></script>
   <script src="js/impact-cards.js"></script>
   <script src="js/profile-orgs.js"></script>
+  <script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/service-worker.js")
+      .catch(error => console.error("Service worker:", error));
+  });
+}
+</script>
 </body>
 </html>
