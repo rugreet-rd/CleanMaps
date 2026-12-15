@@ -8,7 +8,7 @@
     if (!STATE.draftPoint) return;
     const { lat, lng } = STATE.draftPoint;
     if ($("coordsText")) {
-      $("coordsText").textContent = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+      $("coordsText").textContent = `${lat.toFixed(6)}, ${lng.toFixed(6)} (within 50m GPS)`;
     }
     if ($("pinAddress")) {
       $("pinAddress").value = "Looking up address…";
@@ -23,7 +23,6 @@
       if ($("pinAddress")) {
         $("pinAddress").value = data.display_name || "Address unavailable";
       }
-      // Auto-populate PIN / locality if pinArea is still blank
       const postcode = data.address?.postcode || "";
       const village = data.address?.village || data.address?.suburb || data.address?.town || "";
       if ($("pinArea") && !$("pinArea").value.trim() && (village || postcode)) {
@@ -36,11 +35,25 @@
     }
   }
 
-  CM.setDraftPoint = function setDraftPoint(latlng, { panForHalfSheet = false } = {}) {
+  CM.setDraftPoint = async function setDraftPoint(latlng, { panForHalfSheet = false } = {}) {
     const map = CM.getMap();
     if (!map) return;
 
-    STATE.draftPoint = { lat: Number(latlng.lat), lng: Number(latlng.lng) };
+    const targetLat = Number(latlng.lat);
+    const targetLng = Number(latlng.lng);
+
+    // Enforce 50m radius from user's live GPS before placing draft marker
+    try {
+      await CM.verifyWithinRadius(targetLat, targetLng, CONFIG.MAX_GPS_RADIUS_METERS);
+    } catch (err) {
+      toast(err.message);
+      if (STATE.draftMarker && STATE.draftPoint) {
+        STATE.draftMarker.setLatLng([STATE.draftPoint.lat, STATE.draftPoint.lng]);
+      }
+      return;
+    }
+
+    STATE.draftPoint = { lat: targetLat, lng: targetLng };
 
     if (!STATE.draftMarker) {
       STATE.draftMarker = L.marker([STATE.draftPoint.lat, STATE.draftPoint.lng], {
@@ -48,16 +61,14 @@
       }).addTo(map);
       STATE.draftMarker.on("dragend", () => {
         const pos = STATE.draftMarker.getLatLng();
-        STATE.draftPoint = { lat: pos.lat, lng: pos.lng };
-        reverseGeocodeDraft();
+        CM.setDraftPoint(pos, { panForHalfSheet: false });
       });
     } else {
       STATE.draftMarker.setLatLng([STATE.draftPoint.lat, STATE.draftPoint.lng]);
     }
 
     if (panForHalfSheet) {
-      // Shift center slightly south so the pin sits cleanly in the visible top 50% of the screen
-      const targetZoom = Math.max(map.getZoom(), 16);
+      const targetZoom = Math.max(map.getZoom(), 17);
       const pt = map.project([STATE.draftPoint.lat, STATE.draftPoint.lng], targetZoom);
       const offsetPt = L.point(pt.x, pt.y + window.innerHeight * 0.18);
       const adjustedCenter = map.unproject(offsetPt, targetZoom);
@@ -67,11 +78,19 @@
     reverseGeocodeDraft();
   };
 
-  CM.openCreatePinAtPoint = function openCreatePinAtPoint(latlng, opts = { panForHalfSheet: true }) {
-    STATE.placingPin = true;
-    CM.openSheet("createPinSheet", 50); // Opens at half screen (50dvh)
+  CM.openCreatePinAtPoint = async function openCreatePinAtPoint(latlng, opts = { panForHalfSheet: true }) {
     if (latlng) {
-      CM.setDraftPoint(latlng, opts);
+      try {
+        await CM.verifyWithinRadius(latlng.lat, latlng.lng, CONFIG.MAX_GPS_RADIUS_METERS);
+      } catch (err) {
+        toast(err.message);
+        return;
+      }
+    }
+    STATE.placingPin = true;
+    CM.openSheet("createPinSheet", 50);
+    if (latlng) {
+      await CM.setDraftPoint(latlng, opts);
     }
   };
 
@@ -85,7 +104,7 @@
     }
     $("pinForm")?.reset();
     if ($("pinPhotoPreview")) $("pinPhotoPreview").innerHTML = "";
-    if ($("coordsText")) $("coordsText").textContent = "Tap map or use + GPS";
+    if ($("coordsText")) $("coordsText").textContent = "Tap map (within 50m) or use + GPS";
     if (!skipSheetClose) {
       CM.closeSheet("createPinSheet");
     }
@@ -93,9 +112,7 @@
 
   function lockCurrentGpsForPin() {
     if (!navigator.geolocation) {
-      toast("GPS unavailable — double-tap the map to drop a pin.");
-      CM.openCreatePinAtPoint(null);
-      return;
+      return toast("GPS is required to create a pin.");
     }
     toast("Locking current GPS coordinates…");
     navigator.geolocation.getCurrentPosition(
@@ -105,11 +122,8 @@
           { panForHalfSheet: true }
         );
       },
-      () => {
-        toast("GPS unavailable — double-tap any spot on the map.");
-        CM.openCreatePinAtPoint(null);
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
+      () => toast("Could not get GPS fix. Enable location permission and try again."),
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
     );
   }
 
@@ -126,36 +140,45 @@
     return { id: null, name: "Community contributor", handle: "" };
   }
 
-  // Bottom-right '+' FAB opens half-screen pin sheet with current GPS
   $("addPinFab")?.addEventListener("click", lockCurrentGpsForPin);
   $("useCurrentGpsBtn")?.addEventListener("click", lockCurrentGpsForPin);
   $("cancelPinBtn")?.addEventListener("click", () => CM.cancelDraftPin(false));
 
-  // Camera photo preview
+  // Enforce 50m proximity immediately when selecting/capturing site photo
   $("sitePhoto")?.addEventListener("change", async () => {
     const file = $("sitePhoto").files[0];
     if ($("pinPhotoPreview")) $("pinPhotoPreview").innerHTML = "";
     if (!file) return;
+
+    if (!STATE.draftPoint) {
+      $("sitePhoto").value = "";
+      return toast("Select pin coordinates within 50m of your GPS first.");
+    }
+
     try {
+      await CM.verifyWithinRadius(STATE.draftPoint.lat, STATE.draftPoint.lng, CONFIG.MAX_GPS_RADIUS_METERS);
       const previewUrl = await CM.imageData(file);
       $("pinPhotoPreview").innerHTML = `<img src="${previewUrl}" alt="Site preview" />`;
     } catch (err) {
+      $("sitePhoto").value = "";
       toast(err.message);
     }
   });
 
-  // Submit new pin
   $("pinForm")?.addEventListener("submit", async e => {
     e.preventDefault();
     if (!STATE.draftPoint) {
-      return toast("Tap the map or use GPS to select pin coordinates first.");
+      return toast("Select pin coordinates within 50m of your GPS first.");
     }
     const file = $("sitePhoto").files[0];
     if (!file) {
-      return toast("Please capture or attach a site photograph.");
+      return toast("Capture a live site photo using your camera.");
     }
 
     try {
+      // Re-verify 50m GPS proximity right before upload
+      await CM.verifyWithinRadius(STATE.draftPoint.lat, STATE.draftPoint.lng, CONFIG.MAX_GPS_RADIUS_METERS);
+
       const compressed = await CM.imageData(file);
       const name = $("pinName").value.trim();
       const category = $("pinCategory").value;
@@ -168,6 +191,7 @@
       const { lat, lng } = STATE.draftPoint;
 
       if (STATE.supabaseClient) {
+        await CM.ensureRestoredSession();
         if (!STATE.currentUser) {
           CM.openSheet("profileSheet");
           return toast("Sign in under Your Profile to publish pins.");
