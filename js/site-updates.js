@@ -8,8 +8,8 @@
     cleanHandle, pinShareUrl, saveJson, toast
   } = CM;
 
-  const MAX_DISTANCE_METRES = 50;
-  const MAX_GPS_ACCURACY_METRES = 50;
+  const MAX_DISTANCE_METRES = 80;
+  const MAX_GPS_ACCURACY_METRES = 80;
 
   let activeUpdateSiteId = null;
   let activeCleanupSiteId = null;
