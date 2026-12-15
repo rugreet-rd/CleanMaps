@@ -20,7 +20,61 @@
     return { id: null, name: "Community contributor", handle: "" };
   }
 
-  // Inspect site history to find the active in-progress Before -> Mid -> After cleanup cycle
+  function getMaxMeters() {
+    const val = Number(CONFIG?.MAX_GPS_RADIUS_METERS);
+    return Number.isFinite(val) && val > 0 ? val : 50;
+  }
+
+  function getDevicePositionOnce() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        return reject(new Error("GPS is unavailable on this device."));
+      }
+      navigator.geolocation.getCurrentPosition(
+        pos => resolve(pos.coords),
+        err => {
+          if (err && err.code === 1) {
+            reject(new Error("Location permission denied. Enable GPS to check range."));
+          } else {
+            reject(new Error("Could not get your GPS location. Try again."));
+          }
+        },
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+      );
+    });
+  }
+
+  async function checkPinProximity(site, { mode = "click" } = {}) {
+    const maxMeters = getMaxMeters();
+    const outOfRangeMsg =
+      mode === "upload"
+        ? "You're out of range from the pin location."
+        : "Pin is out of range from your location.";
+
+    if (typeof CM.verifyWithinRadius === "function") {
+      try {
+        return await CM.verifyWithinRadius(site.lat, site.lng, maxMeters);
+      } catch (err) {
+        if (err && /permission|unavailable|signal/i.test(err.message || "")) {
+          throw err;
+        }
+        const detail = err && err.message ? ` (${err.message})` : "";
+        throw new Error(`${outOfRangeMsg}${detail}`);
+      }
+    }
+
+    const coords = await getDevicePositionOnce();
+    if (typeof CM.distanceMeters === "function") {
+      const dist = CM.distanceMeters(coords.latitude, coords.longitude, site.lat, site.lng);
+      if (dist > maxMeters) {
+        throw new Error(`${outOfRangeMsg} (${Math.round(dist)}m away; max ${maxMeters}m).`);
+      }
+      return { distance: Math.round(dist) };
+    }
+
+    return { distance: 0 };
+  }
+
   function getCleanupStageProgress(site) {
     const cleanupEvents = (site.history || [])
       .filter(h => h.type === "cleanup" || h.stage)
@@ -37,7 +91,6 @@
           after: ev.stages.after
         };
       } else if (ev.stage === "before") {
-        // Start a fresh cycle if previous cycle was already finished
         currentCycle = { before: ev.photo, mid: null, after: null };
       } else if (ev.stage === "mid" && currentCycle.before) {
         currentCycle.mid = ev.photo;
@@ -46,7 +99,6 @@
       }
     });
 
-    // If all 3 stages of the previous cycle are complete, a new cleanup cycle starts at "before"
     if (currentCycle.before && currentCycle.mid && currentCycle.after) {
       return { before: null, mid: null, after: null, nextStage: "before" };
     }
@@ -69,7 +121,7 @@
     wrap.innerHTML = `
       <h3>Before / Mid / After Cleanup</h3>
       <p class="sheet-hint">
-        Stages unlock sequentially on site (within 50m GPS) using direct camera capture:
+        Stages unlock sequentially on site (within ${getMaxMeters()}m GPS) using direct camera capture:
         <b>1. Before</b> → <b>2. Mid</b> → <b>3. After</b>.
       </p>
 
@@ -109,7 +161,7 @@
         </label>
 
         <label class="camera-upload-box">
-          <span>📷 Capture <b>${next.toUpperCase()}</b> Photo via Camera (within 50m) <i>*</i></span>
+          <span>📷 Capture <b>${next.toUpperCase()}</b> Photo via Camera (within ${getMaxMeters()}m) <i>*</i></span>
           <input id="activeStageCameraInput" type="file" accept="image/*" capture="environment" required />
         </label>
         <div id="activeStagePreview" class="photo-preview"></div>
@@ -132,7 +184,7 @@
       $("activeStagePreview").innerHTML = "";
       if (!file) return;
       try {
-        await CM.verifyWithinRadius(site.lat, site.lng, CONFIG.MAX_GPS_RADIUS_METERS);
+        await checkPinProximity(site, { mode: "upload" });
         const preview = await CM.imageData(file, 1200, 0.68);
         $("activeStagePreview").innerHTML = `<img src="${preview}" alt="${next} preview" />`;
       } catch (err) {
@@ -147,7 +199,7 @@
       if (!file) return toast(`Capture the ${next.toUpperCase()} photo using your camera.`);
 
       try {
-        await CM.verifyWithinRadius(site.lat, site.lng, CONFIG.MAX_GPS_RADIUS_METERS);
+        await checkPinProximity(site, { mode: "upload" });
         const compressed = await CM.imageData(file, 1200, 0.68);
         const actor = activeActorMeta();
         const nowTs = Date.now();
@@ -155,7 +207,9 @@
         const newCondition = isFinalAfter ? "cleaned" : "reported";
 
         if (STATE.supabaseClient) {
-          await CM.ensureRestoredSession();
+          if (typeof CM.ensureRestoredSession === "function") {
+            await CM.ensureRestoredSession();
+          }
           if (!STATE.currentUser) {
             CM.openSheet("profileSheet");
             return toast("Sign in under Your Profile to upload cleanup stages.");
@@ -223,7 +277,7 @@
           toast(`${next.toUpperCase()} photo saved!`);
         }
       } catch (err) {
-        toast(err.message || "Could not upload stage photo.");
+        toast(err.message || "You're out of range from the pin location.");
       }
     });
   }
@@ -319,7 +373,7 @@
 
       $("openUpdateFormBtn").onclick = async () => {
         try {
-          await CM.verifyWithinRadius(site.lat, site.lng, CONFIG.MAX_GPS_RADIUS_METERS);
+          await checkPinProximity(site, { mode: "click" });
         } catch (err) {
           return toast(err.message);
         }
@@ -334,7 +388,7 @@
 
       $("openCleanupFormBtn").onclick = async () => {
         try {
-          await CM.verifyWithinRadius(site.lat, site.lng, CONFIG.MAX_GPS_RADIUS_METERS);
+          await checkPinProximity(site, { mode: "click" });
         } catch (err) {
           return toast(err.message);
         }
@@ -376,7 +430,6 @@
     $("updateWrap")?.classList.add("hidden");
   });
 
-  // Enforce 50m GPS check on single-photo status update camera input
   $("updatePhoto")?.addEventListener("change", async () => {
     const file = $("updatePhoto").files[0];
     if ($("updatePreview")) $("updatePreview").innerHTML = "";
@@ -386,7 +439,7 @@
     if (!site) return;
 
     try {
-      await CM.verifyWithinRadius(site.lat, site.lng, CONFIG.MAX_GPS_RADIUS_METERS);
+      await checkPinProximity(site, { mode: "upload" });
       const url = await CM.imageData(file, 1200, 0.68);
       $("updatePreview").innerHTML = `<img src="${url}" alt="Status update preview" />`;
     } catch (err) {
@@ -405,7 +458,7 @@
     if (!file) return toast("Capture a live photo using your camera.");
 
     try {
-      await CM.verifyWithinRadius(site.lat, site.lng, CONFIG.MAX_GPS_RADIUS_METERS);
+      await checkPinProximity(site, { mode: "upload" });
 
       const condition = $("updateCondition").value;
       const compressed = await CM.imageData(file, 1200, 0.68);
@@ -413,7 +466,9 @@
       const nowTs = Date.now();
 
       if (STATE.supabaseClient) {
-        await CM.ensureRestoredSession();
+        if (typeof CM.ensureRestoredSession === "function") {
+          await CM.ensureRestoredSession();
+        }
         if (!STATE.currentUser) {
           CM.openSheet("profileSheet");
           return toast("Sign in under Your Profile to post updates.");
@@ -459,7 +514,7 @@
         toast("Site status update saved.");
       }
     } catch (err) {
-      toast(err.message || "Could not publish status update.");
+      toast(err.message || "You're out of range from the pin location.");
     }
   });
 })();
