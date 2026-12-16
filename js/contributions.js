@@ -4,6 +4,18 @@
   const CM = window.CleanMap;
   const { $, CONFIG, STATE, esc, cleanHandle, pinShareUrl, toast } = CM;
 
+  // Edit these organization details anytime before exporting Excel/CSV or PDF reports
+  const COMPANY_INFO = {
+    companyName: "RuGreeT Research and Development",
+    softwareName: "CleanMaps",
+    address: "Sample Office Block, Main Road, Hukumpeta, Alluri Sitarama Raju District, Andhra Pradesh - 533477, India",
+    email: "contact@rugreet.in",
+    mobile: "+91 90000 00000",
+    registrationNumber: "REG-SAMPLE-2026-0001"
+  };
+
+  let activeExportFormat = "card"; // "card" | "pdf" | "csv" | "json"
+
   function triggerDownload(filename, content, mimeType) {
     const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
@@ -71,6 +83,214 @@
     return rows;
   };
 
+  CM.getSelectedContributionRows = function getSelectedContributionRows() {
+    if (!STATE.currentUser) return [];
+    const allRows = CM.collectUserContributionRows();
+    const indices = Array.from(document.querySelectorAll(".contrib-check:checked")).map(el =>
+      Number(el.dataset.idx)
+    );
+    return indices.map(i => allRows[i]).filter(Boolean);
+  };
+
+  function csvCell(val) {
+    return `"${String(val ?? "").replace(/"/g, '""')}"`;
+  }
+
+  function runJsonExport() {
+    if (!STATE.currentUser) return toast("Sign in under Your Profile first.");
+    const picked = CM.getSelectedContributionRows();
+    if (!picked.length) return toast("Select at least one row to download.");
+    const payload = {
+      organization: COMPANY_INFO,
+      exportedAt: new Date().toISOString(),
+      totalRecords: picked.length,
+      contributions: picked
+    };
+    triggerDownload("cleanmap-contributions.json", JSON.stringify(payload, null, 2), "application/json");
+    toast(`Downloaded JSON (${picked.length} row${picked.length > 1 ? "s" : ""}).`);
+  }
+
+  function runCsvExport() {
+    if (!STATE.currentUser) return toast("Sign in under Your Profile first.");
+    const picked = CM.getSelectedContributionRows();
+    if (!picked.length) return toast("Select at least one row to download.");
+
+    const metaLines = [
+      [csvCell("Organization"), csvCell(COMPANY_INFO.companyName)].join(","),
+      [csvCell("Software"), csvCell(COMPANY_INFO.softwareName)].join(","),
+      [csvCell("Business Registration Number"), csvCell(COMPANY_INFO.registrationNumber)].join(","),
+      [csvCell("Address"), csvCell(COMPANY_INFO.address)].join(","),
+      [csvCell("Email"), csvCell(COMPANY_INFO.email)].join(","),
+      [csvCell("Mobile"), csvCell(COMPANY_INFO.mobile)].join(","),
+      ""
+    ];
+
+    const headers = ["locationName", "lat", "lng", "pinLink", "imageLink", "handle", "stage", "time"];
+    const tableLines = [
+      headers.map(csvCell).join(","),
+      ...picked.map(r => headers.map(h => csvCell(r[h])).join(","))
+    ];
+
+    // UTF-8 BOM (\uFEFF) ensures clean opening in Microsoft Excel
+    const csvContent = "\uFEFF" + [...metaLines, ...tableLines].join("\n");
+    triggerDownload("cleanmap-contributions.csv", csvContent, "text/csv;charset=utf-8;");
+    toast(`Downloaded Excel/CSV (${picked.length} row${picked.length > 1 ? "s" : ""}).`);
+  }
+
+  function runPdfExport() {
+    if (!STATE.currentUser) return toast("Sign in under Your Profile first.");
+    const picked = CM.getSelectedContributionRows();
+    if (!picked.length) return toast("Select at least one row to download.");
+    const win = window.open("", "_blank");
+    if (!win) return toast("Allow pop-ups to print or save as PDF.");
+
+    win.document.write(`
+      <html>
+        <head>
+          <title>${esc(COMPANY_INFO.companyName)} — ${esc(COMPANY_INFO.softwareName)} Proof of Work</title>
+          <style>
+            body { font-family: system-ui, -apple-system, sans-serif; padding: 24px; color: #202124; }
+            .org-header { border-bottom: 2px solid #188038; padding-bottom: 12px; margin-bottom: 18px; }
+            .org-header h1 { margin: 0 0 4px; font-size: 20px; color: #188038; }
+            .org-header .sub { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: #3c4043; }
+            .org-meta { font-size: 12px; line-height: 1.5; color: #5f6368; }
+            h2 { font-size: 15px; margin: 14px 0 8px; }
+            table { width: 100%; border-collapse: collapse; }
+            th, td { border: 1px solid #dadce0; padding: 8px; font-size: 12px; text-align: left; }
+            th { background: #f1f8f4; }
+          </style>
+        </head>
+        <body>
+          <div class="org-header">
+            <h1>${esc(COMPANY_INFO.companyName)}</h1>
+            <div class="sub">Software Platform: ${esc(COMPANY_INFO.softwareName)}</div>
+            <div class="org-meta">
+              <div><b>Business Registration Number:</b> ${esc(COMPANY_INFO.registrationNumber)}</div>
+              <div><b>Address:</b> ${esc(COMPANY_INFO.address)}</div>
+              <div><b>Email:</b> ${esc(COMPANY_INFO.email)} &nbsp;|&nbsp; <b>Mobile:</b> ${esc(COMPANY_INFO.mobile)}</div>
+            </div>
+          </div>
+          <h2>Proof of Work Contributions (${picked.length} Records)</h2>
+          <table>
+            <thead>
+              <tr><th>Location</th><th>Coordinates</th><th>Handle</th><th>Stage</th><th>Pin Link</th></tr>
+            </thead>
+            <tbody>
+              ${picked
+                .map(
+                  r => `
+                <tr>
+                  <td>${esc(r.locationName)}</td>
+                  <td>${esc(r.lat)}, ${esc(r.lng)}</td>
+                  <td>${esc(r.handle)}</td>
+                  <td>${esc(r.stage)}</td>
+                  <td>${esc(r.pinLink)}</td>
+                </tr>
+              `
+                )
+                .join("")}
+            </tbody>
+          </table>
+          <script>window.print();<\/script>
+        </body>
+      </html>
+    `);
+    win.document.close();
+  }
+
+  async function runCardExport() {
+    if (!STATE.currentUser) return toast("Sign in under Your Profile first.");
+    const picked = CM.getSelectedContributionRows();
+    if (!picked.length) return toast("Select at least one row first.");
+    if (picked.length > CONFIG.MAX_CARD_ROWS) {
+      toast(`Using first ${CONFIG.MAX_CARD_ROWS} selected rows for the Social Card.`);
+    }
+    $("cardOutputWrap")?.classList.remove("hidden");
+    if (typeof CM.drawImpactCard === "function") {
+      await CM.drawImpactCard();
+    }
+  }
+
+  function syncExportControlsUI() {
+    const modeButtons = [
+      { id: "makeCardBtn", format: "card", label: "Generate Social Card" },
+      { id: "exportPdfBtn", format: "pdf", label: "Download PDF" },
+      { id: "exportCsvBtn", format: "csv", label: "Download Excel / CSV" },
+      { id: "exportJsonBtn", format: "json", label: "Download JSON" }
+    ];
+
+    const selectedCount = CM.getSelectedContributionRows().length;
+
+    modeButtons.forEach(({ id, format }) => {
+      const btn = $(id);
+      if (!btn) return;
+      const isSelected = activeExportFormat === format;
+      btn.disabled = false;
+      btn.style.pointerEvents = "auto";
+      btn.style.opacity = "1";
+      btn.classList.toggle("primary", isSelected);
+      btn.classList.toggle("light", !isSelected);
+      btn.classList.toggle("outline", false);
+      btn.setAttribute("aria-pressed", String(isSelected));
+    });
+
+    const dlBtn = $("downloadSelectedExportBtn");
+    if (dlBtn) {
+      const activeMeta = modeButtons.find(m => m.format === activeExportFormat) || modeButtons[0];
+      dlBtn.textContent = `${activeMeta.label} (${selectedCount} selected)`;
+      dlBtn.disabled = selectedCount === 0;
+    }
+
+    const hintEl = $("exportSelectionHint");
+    if (hintEl) {
+      hintEl.textContent =
+        activeExportFormat === "card"
+          ? `Social Card uses up to ${CONFIG.MAX_CARD_ROWS} checked rows (${selectedCount} currently checked).`
+          : `All ${selectedCount} checked row${selectedCount === 1 ? "" : "s"} will be included in your ${activeExportFormat.toUpperCase()} download.`;
+    }
+  }
+
+  function ensureUnifiedExportBar() {
+    const anchorBtn = $("makeCardBtn") || $("exportPdfBtn") || $("exportCsvBtn") || $("exportJsonBtn");
+    if (!anchorBtn || $("downloadSelectedExportBtn")) return;
+
+    const parent = anchorBtn.parentElement;
+    if (!parent) return;
+
+    const bar = document.createElement("div");
+    bar.id = "unifiedExportActionWrap";
+    bar.style.cssText = "margin-top:10px;display:flex;flex-direction:column;gap:6px;width:100%";
+    bar.innerHTML = `
+      <div id="exportSelectionHint" class="sheet-hint" style="margin:0"></div>
+      <button type="button" id="downloadSelectedExportBtn" class="btn primary" style="width:100%">
+        Download Selected
+      </button>
+    `;
+    parent.insertAdjacentElement("afterend", bar);
+
+    $("downloadSelectedExportBtn").addEventListener("click", async () => {
+      if (activeExportFormat === "card") await runCardExport();
+      else if (activeExportFormat === "pdf") runPdfExport();
+      else if (activeExportFormat === "csv") runCsvExport();
+      else if (activeExportFormat === "json") runJsonExport();
+    });
+  }
+
+  function bindModeSelector(btnId, format) {
+    const oldBtn = $(btnId);
+    if (!oldBtn) return;
+    const freshBtn = oldBtn.cloneNode(true);
+    oldBtn.parentNode.replaceChild(freshBtn, oldBtn);
+
+    freshBtn.addEventListener("click", () => {
+      activeExportFormat = format;
+      if (format !== "card") {
+        $("cardOutputWrap")?.classList.add("hidden");
+      }
+      syncExportControlsUI();
+    });
+  }
+
   CM.renderContributionsTable = function renderContributionsTable() {
     const container = $("contributionsTableContainer");
     const badge = $("contribCountPill");
@@ -94,7 +314,7 @@
       <table class="contrib-table">
         <thead>
           <tr>
-            <th>Pick</th>
+            <th><input type="checkbox" id="contribSelectAll" title="Select all rows" ${rows.length <= 3 ? "checked" : ""} /></th>
             <th>Photo</th>
             <th>Location</th>
             <th>Handle</th>
@@ -122,91 +342,44 @@
       </table>
     `;
 
-    container.querySelectorAll(".contrib-check").forEach(cb => {
-      cb.addEventListener("change", () => {
-        const checkedCount = container.querySelectorAll(".contrib-check:checked").length;
-        if (checkedCount > CONFIG.MAX_CARD_ROWS) {
-          cb.checked = false;
-          toast(`Select up to ${CONFIG.MAX_CARD_ROWS} rows for a social media card.`);
-        } else if (typeof CM.drawImpactCard === "function" && !$("cardOutputWrap")?.classList.contains("hidden")) {
-          CM.drawImpactCard();
-        }
+    const selectAllCb = $("contribSelectAll");
+    const rowChecks = Array.from(container.querySelectorAll(".contrib-check"));
+
+    const onSelectionChanged = () => {
+      if (selectAllCb) {
+        selectAllCb.checked = rowChecks.length > 0 && rowChecks.every(c => c.checked);
+      }
+      syncExportControlsUI();
+      if (
+        activeExportFormat === "card" &&
+        typeof CM.drawImpactCard === "function" &&
+        !$("cardOutputWrap")?.classList.contains("hidden")
+      ) {
+        CM.drawImpactCard();
+      }
+    };
+
+    if (selectAllCb) {
+      selectAllCb.addEventListener("change", () => {
+        rowChecks.forEach(cb => {
+          cb.checked = selectAllCb.checked;
+        });
+        onSelectionChanged();
       });
+    }
+
+    rowChecks.forEach(cb => {
+      cb.addEventListener("change", onSelectionChanged);
     });
+
+    ensureUnifiedExportBar();
+    syncExportControlsUI();
   };
 
-  CM.getSelectedContributionRows = function getSelectedContributionRows() {
-    if (!STATE.currentUser) return [];
-    const allRows = CM.collectUserContributionRows();
-    const indices = Array.from(document.querySelectorAll(".contrib-check:checked")).map(el =>
-      Number(el.dataset.idx)
-    );
-    return indices.map(i => allRows[i]).filter(Boolean);
-  };
-
-  $("exportJsonBtn")?.addEventListener("click", () => {
-    if (!STATE.currentUser) return toast("Sign in under Your Profile first.");
-    const picked = CM.getSelectedContributionRows();
-    if (!picked.length) return toast("Check at least one row to export.");
-    triggerDownload("cleanmap-contributions.json", JSON.stringify(picked, null, 2), "application/json");
-  });
-
-  $("exportCsvBtn")?.addEventListener("click", () => {
-    if (!STATE.currentUser) return toast("Sign in under Your Profile first.");
-    const picked = CM.getSelectedContributionRows();
-    if (!picked.length) return toast("Check at least one row to export.");
-    const headers = ["locationName", "lat", "lng", "pinLink", "imageLink", "handle", "stage", "time"];
-    const lines = [
-      headers.join(","),
-      ...picked.map(r =>
-        headers.map(h => `"${String(r[h] ?? "").replace(/"/g, '""')}"`).join(",")
-      )
-    ];
-    triggerDownload("cleanmap-contributions.csv", lines.join("\n"), "text/csv;charset=utf-8;");
-  });
-
-  $("exportPdfBtn")?.addEventListener("click", () => {
-    if (!STATE.currentUser) return toast("Sign in under Your Profile first.");
-    const picked = CM.getSelectedContributionRows();
-    if (!picked.length) return toast("Check at least one row to export.");
-    const win = window.open("", "_blank");
-    if (!win) return toast("Allow pop-ups to print or save as PDF.");
-    win.document.write(`
-      <html>
-        <head>
-          <title>CleanMap Proof of Work</title>
-          <style>
-            body { font-family: system-ui, sans-serif; padding: 24px; }
-            table { width: 100%; border-collapse: collapse; }
-            th, td { border: 1px solid #ccc; padding: 8px; font-size: 12px; text-align: left; }
-          </style>
-        </head>
-        <body>
-          <h2>CleanMap Proof of Work</h2>
-          <table>
-            <thead>
-              <tr><th>Location</th><th>Coordinates</th><th>Handle</th><th>Stage</th><th>Pin Link</th></tr>
-            </thead>
-            <tbody>
-              ${picked
-                .map(
-                  r => `
-                <tr>
-                  <td>${esc(r.locationName)}</td>
-                  <td>${esc(r.lat)}, ${esc(r.lng)}</td>
-                  <td>${esc(r.handle)}</td>
-                  <td>${esc(r.stage)}</td>
-                  <td>${esc(r.pinLink)}</td>
-                </tr>
-              `
-                )
-                .join("")}
-            </tbody>
-          </table>
-          <script>window.print();<\/script>
-        </body>
-      </html>
-    `);
-    win.document.close();
-  });
+  bindModeSelector("makeCardBtn", "card");
+  bindModeSelector("exportPdfBtn", "pdf");
+  bindModeSelector("exportCsvBtn", "csv");
+  bindModeSelector("exportJsonBtn", "json");
+  ensureUnifiedExportBar();
+  syncExportControlsUI();
 })();
