@@ -4,6 +4,16 @@
   const CM = window.CleanMap;
   const { $, CONFIG, STATE, esc, cleanHandle, pinShareUrl, toast } = CM;
 
+  // Edit these organization details anytime before exporting Excel/CSV or PDF reports
+  const COMPANY_INFO = {
+    companyName: "RuGreeT Research and Development",
+    softwareName: "CleanMaps",
+    address: "Sample Office Block, Main Road, Hukumpeta, Alluri Sitarama Raju District, Andhra Pradesh - 533477, India",
+    email: "contact@rugreet.in",
+    mobile: "+91 90000 00000",
+    registrationNumber: "REG-SAMPLE-2026-0001"
+  };
+
   let activeExportFormat = "card"; // "card" | "pdf" | "csv" | "json"
 
   function triggerDownload(filename, content, mimeType) {
@@ -82,11 +92,21 @@
     return indices.map(i => allRows[i]).filter(Boolean);
   };
 
+  function csvCell(val) {
+    return `"${String(val ?? "").replace(/"/g, '""')}"`;
+  }
+
   function runJsonExport() {
     if (!STATE.currentUser) return toast("Sign in under Your Profile first.");
     const picked = CM.getSelectedContributionRows();
     if (!picked.length) return toast("Select at least one row to download.");
-    triggerDownload("cleanmap-contributions.json", JSON.stringify(picked, null, 2), "application/json");
+    const payload = {
+      organization: COMPANY_INFO,
+      exportedAt: new Date().toISOString(),
+      totalRecords: picked.length,
+      contributions: picked
+    };
+    triggerDownload("cleanmap-contributions.json", JSON.stringify(payload, null, 2), "application/json");
     toast(`Downloaded JSON (${picked.length} row${picked.length > 1 ? "s" : ""}).`);
   }
 
@@ -94,15 +114,26 @@
     if (!STATE.currentUser) return toast("Sign in under Your Profile first.");
     const picked = CM.getSelectedContributionRows();
     if (!picked.length) return toast("Select at least one row to download.");
-    const headers = ["locationName", "lat", "lng", "pinLink", "imageLink", "handle", "stage", "time"];
-    const lines = [
-      headers.join(","),
-      ...picked.map(r =>
-        headers.map(h => `"${String(r[h] ?? "").replace(/"/g, '""')}"`).join(",")
-      )
+
+    const metaLines = [
+      [csvCell("Organization"), csvCell(COMPANY_INFO.companyName)].join(","),
+      [csvCell("Software"), csvCell(COMPANY_INFO.softwareName)].join(","),
+      [csvCell("Business Registration Number"), csvCell(COMPANY_INFO.registrationNumber)].join(","),
+      [csvCell("Address"), csvCell(COMPANY_INFO.address)].join(","),
+      [csvCell("Email"), csvCell(COMPANY_INFO.email)].join(","),
+      [csvCell("Mobile"), csvCell(COMPANY_INFO.mobile)].join(","),
+      ""
     ];
+
+    const headers = ["locationName", "lat", "lng", "pinLink", "imageLink", "handle", "stage", "time"];
+    const tableLines = [
+      headers.map(csvCell).join(","),
+      ...picked.map(r => headers.map(h => csvCell(r[h])).join(","))
+    ];
+
     // UTF-8 BOM (\uFEFF) ensures clean opening in Microsoft Excel
-    triggerDownload("cleanmap-contributions.csv", "\uFEFF" + lines.join("\n"), "text/csv;charset=utf-8;");
+    const csvContent = "\uFEFF" + [...metaLines, ...tableLines].join("\n");
+    triggerDownload("cleanmap-contributions.csv", csvContent, "text/csv;charset=utf-8;");
     toast(`Downloaded Excel/CSV (${picked.length} row${picked.length > 1 ? "s" : ""}).`);
   }
 
@@ -112,18 +143,34 @@
     if (!picked.length) return toast("Select at least one row to download.");
     const win = window.open("", "_blank");
     if (!win) return toast("Allow pop-ups to print or save as PDF.");
+
     win.document.write(`
       <html>
         <head>
-          <title>CleanMap Proof of Work</title>
+          <title>${esc(COMPANY_INFO.companyName)} — ${esc(COMPANY_INFO.softwareName)} Proof of Work</title>
           <style>
-            body { font-family: system-ui, sans-serif; padding: 24px; }
+            body { font-family: system-ui, -apple-system, sans-serif; padding: 24px; color: #202124; }
+            .org-header { border-bottom: 2px solid #188038; padding-bottom: 12px; margin-bottom: 18px; }
+            .org-header h1 { margin: 0 0 4px; font-size: 20px; color: #188038; }
+            .org-header .sub { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: #3c4043; }
+            .org-meta { font-size: 12px; line-height: 1.5; color: #5f6368; }
+            h2 { font-size: 15px; margin: 14px 0 8px; }
             table { width: 100%; border-collapse: collapse; }
-            th, td { border: 1px solid #ccc; padding: 8px; font-size: 12px; text-align: left; }
+            th, td { border: 1px solid #dadce0; padding: 8px; font-size: 12px; text-align: left; }
+            th { background: #f1f8f4; }
           </style>
         </head>
         <body>
-          <h2>CleanMap Proof of Work (${picked.length} Records)</h2>
+          <div class="org-header">
+            <h1>${esc(COMPANY_INFO.companyName)}</h1>
+            <div class="sub">Software Platform: ${esc(COMPANY_INFO.softwareName)}</div>
+            <div class="org-meta">
+              <div><b>Business Registration Number:</b> ${esc(COMPANY_INFO.registrationNumber)}</div>
+              <div><b>Address:</b> ${esc(COMPANY_INFO.address)}</div>
+              <div><b>Email:</b> ${esc(COMPANY_INFO.email)} &nbsp;|&nbsp; <b>Mobile:</b> ${esc(COMPANY_INFO.mobile)}</div>
+            </div>
+          </div>
+          <h2>Proof of Work Contributions (${picked.length} Records)</h2>
           <table>
             <thead>
               <tr><th>Location</th><th>Coordinates</th><th>Handle</th><th>Stage</th><th>Pin Link</th></tr>
@@ -232,7 +279,6 @@
   function bindModeSelector(btnId, format) {
     const oldBtn = $(btnId);
     if (!oldBtn) return;
-    // Clone to remove any stale listeners attached by other modules (e.g., impact-cards.js)
     const freshBtn = oldBtn.cloneNode(true);
     oldBtn.parentNode.replaceChild(freshBtn, oldBtn);
 
@@ -330,7 +376,6 @@
     syncExportControlsUI();
   };
 
-  // Wire all format buttons as selectable highlight tabs + unified download button
   bindModeSelector("makeCardBtn", "card");
   bindModeSelector("exportPdfBtn", "pdf");
   bindModeSelector("exportCsvBtn", "csv");
