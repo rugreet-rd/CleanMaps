@@ -108,23 +108,76 @@
     saveJson(CONFIG.PROFILES_KEY, STATE.profilesMap);
 
     const historyBySite = {};
+    const cleanupGroups = {};
+
     (updateRows || []).forEach(u => {
       const ts = new Date(u.created_at).getTime();
       const liveProf = u.submitted_by ? STATE.profilesMap[u.submitted_by] : null;
-      historyBySite[u.site_id] = historyBySite[u.site_id] || [];
-      historyBySite[u.site_id].push({
-        id: u.id,
-        type: (u.update_kind === "cleanup" || u.stage) ? "cleanup" : "condition",
-        title: (u.update_kind === "cleanup" || u.stage) ? "Before / Mid / After cleanup" : "Site condition update",
-        condition: u.condition || (u.stage === "after" ? "cleaned" : "reported"),
-        photo: u.photo_path,
-        stages: u.stages || null,
+      const contributor = {
         by: liveProf?.displayName || u.submitted_by_name || "Community contributor",
         byHandle: liveProf?.handle || u.submitted_by_handle || "",
         byId: u.submitted_by || null,
         time: timeStr(ts),
         created: ts
-      });
+      };
+
+      // New staged cleanup workflow: three separate rows are grouped by session ID.
+      if ((u.update_kind === "cleanup" || u.stage) && u.cleanup_session_id && u.stage) {
+        const key = `${u.site_id}:${u.cleanup_session_id}`;
+        if (!cleanupGroups[key]) {
+          cleanupGroups[key] = {
+            id: u.cleanup_session_id,
+            sessionId: u.cleanup_session_id,
+            type: "cleanup",
+            title: "Cleanup activity",
+            condition: "reported",
+            stageItems: {},
+            created: ts,
+            time: contributor.time
+          };
+        }
+        const group = cleanupGroups[key];
+        group.stageItems[u.stage] = {
+          photo: u.photo_path,
+          ...contributor
+        };
+        group.created = Math.max(group.created || 0, ts);
+        if (u.stage === "after") group.condition = "cleaned";
+        return;
+      }
+
+      historyBySite[u.site_id] = historyBySite[u.site_id] || [];
+      if (u.update_kind === "cleanup" || u.stage) {
+        // Backward compatibility for cleanup records saved before staged submissions.
+        historyBySite[u.site_id].push({
+          id: u.id,
+          sessionId: u.cleanup_session_id || null,
+          type: "cleanup",
+          title: "Before / Mid / After cleanup",
+          condition: u.condition || (u.stage === "after" ? "cleaned" : "reported"),
+          photo: u.photo_path,
+          stages: u.stages || null,
+          stageItems: u.stage && u.photo_path ? { [u.stage]: { photo: u.photo_path, ...contributor } } : {},
+          ...contributor
+        });
+      } else {
+        // Ordinary condition updates remain individual timeline entries.
+        historyBySite[u.site_id].push({
+          id: u.id,
+          type: "condition",
+          title: "Site condition update",
+          condition: u.condition || "reported",
+          photo: u.photo_path,
+          ...contributor
+        });
+      }
+    });
+
+    Object.values(cleanupGroups).forEach(group => {
+      const siteId = (updateRows || []).find(row => row.cleanup_session_id === group.sessionId)?.site_id;
+      if (!siteId) return;
+      historyBySite[siteId] = historyBySite[siteId] || [];
+      historyBySite[siteId].push(group);
     });
 
     STATE.sites = (siteRows || []).map(row => {
