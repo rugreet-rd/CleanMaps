@@ -844,3 +844,32 @@ button, input, select, textarea {
     width: min(560px, 100%);
   }
 }
+
+
+/* Staged cleanup photo workflow */
+.cleanup-form-inner { display: block; }
+.cleanup-actor-label { display: block; margin: 10px 0; font-size: 13px; }
+.cleanup-stage-list { display: grid; gap: 10px; margin: 12px 0; }
+.cleanup-stage-card { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: #fafcfb; }
+.cleanup-stage-card > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cleanup-stage-state { font-size: 11px; color: var(--muted); }
+.cleanup-stage-card.is-next { border-color: #6c9f83; background: #f5fbf7; }
+.cleanup-stage-card.is-saved { border-color: #cbd8d0; }
+.cleanup-stage-card.is-locked { opacity: .72; }
+.cleanup-camera-label { display: block; margin: 10px 0; font-size: 13px; }
+.cleanup-camera-label input { display: block; width: 100%; margin-top: 6px; }
+.cleanup-stage-preview { display: block; width: 100%; max-height: 220px; object-fit: cover; border-radius: 9px; margin: 9px 0; }
+.cleanup-stage-meta { min-width: 0; font-size: 11px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.cleanup-stage-meta b { color: var(--ink, #25312b); }
+.cleanup-history-images { align-items: start; }
+.cleanup-stage-figure { min-width: 0; margin: 0; }
+.cleanup-stage-figure img { display: block; width: 100%; aspect-ratio: 1.05; object-fit: cover; border-radius: 8px; }
+.cleanup-stage-figure figcaption { margin-top: 4px; font-size: 11px; font-weight: 700; }
+.cleanup-stage-empty { display: grid; place-content: center; min-height: 90px; padding: 5px; text-align: center; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted); font-size: 11px; }
+.cleanup-stage-empty small { font-size: 10px; }
+.cleanup-timeline-meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-top: 8px; }
+.cleanup-progress-label { margin-top: 8px; }
+.cleanup-check-gps.success { border-color: #39835b; color: #236c43; }
+@media (max-width: 360px) {
+  .cleanup-timeline-meta { grid-template-columns: 1fr; }
+}
