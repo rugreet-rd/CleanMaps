@@ -215,9 +215,10 @@
                 <option value="cleaned">Cleaned (verified clean)</option>
               </select>
             </label>
-            <label class="camera-upload-box">
+            <button type="button" id="updateCheckGpsBtn" class="btn outline full">Check GPS and unlock camera</button>
+            <label class="camera-upload-box hidden" id="updateCameraLabel">
               <span>📷 Current Photo <i>*</i></span>
-              <input id="updatePhoto" type="file" accept="image/*" capture="environment" required />
+              <input id="updatePhoto" type="file" accept="image/*" capture="environment" required disabled />
             </label>
             <div id="updatePreview" class="photo-preview"></div>
             <div class="sheet-actions">
