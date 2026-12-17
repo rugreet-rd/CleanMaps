@@ -63,7 +63,6 @@
 
   function buildFullAddress(site) {
     const parts = [site.address, site.landmark, site.area].map(v => String(v || "").trim()).filter(Boolean);
-    // Deduplicate if address already contains area or landmark
     const unique = [];
     parts.forEach(p => {
       if (!unique.some(u => u.toLowerCase().includes(p.toLowerCase()))) {
@@ -71,6 +70,15 @@
       }
     });
     return unique.join(", ") || "Address not recorded";
+  }
+
+  function generateContractNoteRef() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    const suffix = String(now.getTime()).slice(-5);
+    return `CM-CN-${y}${m}${d}-${suffix}`;
   }
 
   CM.collectUserContributionRows = function collectUserContributionRows() {
@@ -143,7 +151,6 @@
       });
     });
 
-    // Sort newest first so latest updates appear at the top
     return rows.sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0));
   };
 
@@ -165,6 +172,8 @@
     const picked = CM.getSelectedContributionRows();
     if (!picked.length) return toast("Select at least one row to download.");
     const payload = {
+      documentType: "CONTRACT_NOTE_AUDIT_STATEMENT",
+      contractNoteRef: generateContractNoteRef(),
       organization: COMPANY_INFO,
       contributor: getContributorInfo(),
       exportedAt: new Date().toISOString(),
@@ -181,7 +190,10 @@
     if (!picked.length) return toast("Select at least one row to download.");
 
     const contrib = getContributorInfo();
+    const refNo = generateContractNoteRef();
     const metaLines = [
+      [csvCell("Document Type"), csvCell("CONTRACT NOTE — CIVIC HOTSPOT AUDIT STATEMENT")].join(","),
+      [csvCell("Contract Note Ref"), csvCell(refNo)].join(","),
       [csvCell("Organization"), csvCell(COMPANY_INFO.companyName)].join(","),
       [csvCell("Software"), csvCell(COMPANY_INFO.softwareName)].join(","),
       [csvCell("Business Registration Number"), csvCell(COMPANY_INFO.registrationNumber)].join(","),
@@ -228,7 +240,6 @@
       ...picked.map(r => headers.map(h => csvCell(r[h])).join(","))
     ];
 
-    // UTF-8 BOM (\uFEFF) ensures clean opening in Microsoft Excel
     const csvContent = "\uFEFF" + [...metaLines, ...tableLines].join("\n");
     triggerDownload("cleanmap-contributions.csv", csvContent, "text/csv;charset=utf-8;");
     toast(`Downloaded Excel/CSV (${picked.length} row${picked.length > 1 ? "s" : ""}).`);
@@ -242,84 +253,238 @@
     if (!win) return toast("Allow pop-ups to print or save as PDF.");
 
     const contrib = getContributorInfo();
+    const refNo = generateContractNoteRef();
+    const generatedAt = new Date().toLocaleString();
+    const cleanedCount = picked.filter(r => r.condition === "cleaned").length;
+    const uncleanCount = picked.length - cleanedCount;
 
     win.document.write(`
       <html>
         <head>
-          <title>${esc(COMPANY_INFO.companyName)} — ${esc(COMPANY_INFO.softwareName)} Proof of Work</title>
+          <title>Contract Note ${esc(refNo)} — ${esc(COMPANY_INFO.companyName)}</title>
           <style>
-            body { font-family: system-ui, -apple-system, sans-serif; padding: 20px; color: #202124; }
-            .org-header { border-bottom: 2px solid #188038; padding-bottom: 10px; margin-bottom: 12px; }
-            .org-header h1 { margin: 0 0 2px; font-size: 20px; color: #188038; }
-            .org-header .sub { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: #3c4043; }
-            .org-meta { font-size: 11px; line-height: 1.45; color: #5f6368; }
-            .contrib-box { background: #f1f8f4; border: 1px solid #ceead6; border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; font-size: 12px; line-height: 1.5; }
-            .contrib-box strong { color: #13652c; }
-            h2 { font-size: 14px; margin: 10px 0 8px; }
-            table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-            th, td { border: 1px solid #dadce0; padding: 6px; font-size: 11px; text-align: left; vertical-align: top; word-wrap: break-word; }
-            th { background: #f1f8f4; }
-            .pdf-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 4px; border: 1px solid #dadce0; display: block; }
-            .muted { color: #5f6368; font-size: 10px; }
-            .badge-clean { color: #188038; font-weight: 600; }
-            .badge-unclean { color: #d93025; font-weight: 600; }
+            * { box-sizing: border-box; }
+            body {
+              font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+              padding: 16px 20px;
+              color: #111827;
+              font-size: 11px;
+              line-height: 1.38;
+              background: #fff;
+            }
+            .cn-outer {
+              border: 1.5px solid #1f2937;
+              padding: 12px 14px;
+            }
+            .cn-topbar {
+              display: flex;
+              justify-content: space-between;
+              align-items: flex-start;
+              border-bottom: 1.5px solid #1f2937;
+              padding-bottom: 8px;
+              margin-bottom: 10px;
+            }
+            .cn-title {
+              font-size: 15px;
+              font-weight: 800;
+              letter-spacing: 0.6px;
+              text-transform: uppercase;
+              color: #0f5132;
+              margin: 0 0 2px;
+            }
+            .cn-subtitle {
+              font-size: 10px;
+              color: #4b5563;
+              margin: 0;
+            }
+            .cn-doc-meta {
+              text-align: right;
+              font-size: 10px;
+              border: 1px solid #9ca3af;
+              background: #f9fafb;
+              padding: 5px 8px;
+              min-width: 215px;
+            }
+            .cn-doc-meta div { margin-bottom: 2px; }
+            .cn-doc-meta div:last-child { margin-bottom: 0; }
+
+            .cn-grid-2 {
+              display: flex;
+              gap: 10px;
+              margin-bottom: 10px;
+            }
+            .cn-box {
+              flex: 1;
+              border: 1px solid #9ca3af;
+              padding: 7px 9px;
+              background: #fcfcfd;
+            }
+            .cn-box-head {
+              font-size: 10px;
+              font-weight: 700;
+              text-transform: uppercase;
+              letter-spacing: 0.4px;
+              color: #0f5132;
+              border-bottom: 1px solid #d1d5db;
+              padding-bottom: 3px;
+              margin-bottom: 5px;
+            }
+            .cn-kv { margin-bottom: 2px; font-size: 10.5px; }
+            .cn-kv b { color: #1f2937; }
+
+            .cn-summary-strip {
+              display: flex;
+              justify-content: space-between;
+              border: 1px solid #9ca3af;
+              background: #eef6f1;
+              padding: 5px 9px;
+              margin-bottom: 10px;
+              font-size: 10.5px;
+              font-weight: 600;
+            }
+
+            table.cn-table {
+              width: 100%;
+              border-collapse: collapse;
+              table-layout: fixed;
+              margin-bottom: 10px;
+            }
+            table.cn-table th,
+            table.cn-table td {
+              border: 1px solid #9ca3af;
+              padding: 5px 6px;
+              font-size: 10px;
+              text-align: left;
+              vertical-align: top;
+              word-wrap: break-word;
+            }
+            table.cn-table th {
+              background: #e5e7eb;
+              color: #111827;
+              font-weight: 700;
+              text-transform: uppercase;
+              font-size: 9.5px;
+              letter-spacing: 0.3px;
+            }
+            .num-col { text-align: right !important; }
+            .cn-thumb {
+              width: 48px;
+              height: 48px;
+              object-fit: cover;
+              border: 1px solid #9ca3af;
+              display: block;
+            }
+            .muted { color: #4b5563; font-size: 9.5px; }
+            .st-clean { color: #0f5132; font-weight: 700; }
+            .st-unclean { color: #991b1b; font-weight: 700; }
+
+            .cn-footer {
+              border-top: 1px solid #9ca3af;
+              padding-top: 6px;
+              font-size: 9.5px;
+              color: #4b5563;
+              display: flex;
+              justify-content: space-between;
+              gap: 12px;
+            }
+            .cn-terms { max-width: 72%; }
+            .cn-sign { text-align: right; font-weight: 600; color: #111827; }
+
             @media print {
-              @page { size: landscape; margin: 12mm; }
+              @page { size: landscape; margin: 10mm; }
+              body { padding: 0; }
             }
           </style>
         </head>
         <body>
-          <div class="org-header">
-            <h1>${esc(COMPANY_INFO.companyName)}</h1>
-            <div class="sub">Software Platform: ${esc(COMPANY_INFO.softwareName)}</div>
-            <div class="org-meta">
-              <div><b>Business Registration Number:</b> ${esc(COMPANY_INFO.registrationNumber)}</div>
-              <div><b>Address:</b> ${esc(COMPANY_INFO.address)}</div>
-              <div><b>Email:</b> ${esc(COMPANY_INFO.email)} &nbsp;|&nbsp; <b>Mobile:</b> ${esc(COMPANY_INFO.mobile)}</div>
+          <div class="cn-outer">
+            <div class="cn-topbar">
+              <div>
+                <h1 class="cn-title">Contract Note — Civic Hotspot Audit Statement</h1>
+                <p class="cn-subtitle">System-Generated Verification &amp; Field Observation Record (${esc(COMPANY_INFO.softwareName)} Platform)</p>
+              </div>
+              <div class="cn-doc-meta">
+                <div><b>Contract Note No.:</b> ${esc(refNo)}</div>
+                <div><b>Trade / Log Date:</b> ${esc(generatedAt)}</div>
+                <div><b>Records Included:</b> ${picked.length}</div>
+              </div>
+            </div>
+
+            <div class="cn-grid-2">
+              <div class="cn-box">
+                <div class="cn-box-head">Platform &amp; Issuing Entity</div>
+                <div class="cn-kv"><b>Company:</b> ${esc(COMPANY_INFO.companyName)}</div>
+                <div class="cn-kv"><b>Software:</b> ${esc(COMPANY_INFO.softwareName)}</div>
+                <div class="cn-kv"><b>Reg. / License No.:</b> ${esc(COMPANY_INFO.registrationNumber)}</div>
+                <div class="cn-kv"><b>Address:</b> ${esc(COMPANY_INFO.address)}</div>
+                <div class="cn-kv"><b>Contact:</b> ${esc(COMPANY_INFO.email)} | ${esc(COMPANY_INFO.mobile)}</div>
+              </div>
+              <div class="cn-box">
+                <div class="cn-box-head">Contributor / Account Details</div>
+                <div class="cn-kv"><b>Contributor Name:</b> ${esc(contrib.name)}</div>
+                <div class="cn-kv"><b>Handle:</b> ${esc(contrib.handle)}</div>
+                <div class="cn-kv"><b>Account Type:</b> ${esc(contrib.orgCategory ? `${contrib.role} (${contrib.orgCategory})` : contrib.role)}</div>
+                <div class="cn-kv"><b>Verification Status:</b> ${esc(contrib.verified)}</div>
+                <div class="cn-kv"><b>Email:</b> ${esc(contrib.email)}</div>
+              </div>
+            </div>
+
+            <div class="cn-summary-strip">
+              <span>TOTAL AUDITED ENTRIES: ${picked.length}</span>
+              <span>NOT CLEANED / ACTIVE: ${uncleanCount}</span>
+              <span>CLEANED / RESOLVED: ${cleanedCount}</span>
+              <span>GEO-VERIFICATION: GPS &amp; TIMESTAMP LOGGED</span>
+            </div>
+
+            <table class="cn-table">
+              <thead>
+                <tr>
+                  <th style="width:4%" class="num-col">#</th>
+                  <th style="width:7%">Photo</th>
+                  <th style="width:31%">Location Name &amp; Mapped Address</th>
+                  <th style="width:12%">Coordinates</th>
+                  <th style="width:14%">Stage &amp; Days Status</th>
+                  <th style="width:14%">Timestamp</th>
+                  <th style="width:10%">Handle</th>
+                  <th style="width:13%">Record Ref / Link</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${picked
+                  .map(
+                    (r, idx) => `
+                  <tr>
+                    <td class="num-col">${idx + 1}</td>
+                    <td>${r.thumb ? `<img class="cn-thumb" src="${esc(r.thumb)}" alt="" />` : "—"}</td>
+                    <td>
+                      <b>${esc(r.locationName)}</b><br />
+                      <span class="muted">${esc(r.fullAddress)}</span>
+                    </td>
+                    <td class="muted">${esc(r.lat)},<br />${esc(r.lng)}</td>
+                    <td>
+                      <b>${esc(r.stage)}</b><br />
+                      <span class="${r.condition === "cleaned" ? "st-clean" : "st-unclean"}">${esc(r.daysStatus)}</span>
+                    </td>
+                    <td>${esc(r.time)}</td>
+                    <td>${esc(r.handle)}</td>
+                    <td class="muted"><a href="${esc(r.pinLink)}">${esc(r.pinLink)}</a></td>
+                  </tr>
+                `
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+
+            <div class="cn-footer">
+              <div class="cn-terms">
+                <b>Note:</b> This contract note compiles timestamped GPS-tagged field entries recorded on ${esc(COMPANY_INFO.softwareName)} by ${esc(COMPANY_INFO.companyName)}. Status durations reflect elapsed time from the logged record timestamp to report generation.
+              </div>
+              <div class="cn-sign">
+                Issued via ${esc(COMPANY_INFO.softwareName)}<br />
+                ${esc(COMPANY_INFO.companyName)}
+              </div>
             </div>
           </div>
-
-          <div class="contrib-box">
-            <div><strong>Contributor:</strong> ${esc(contrib.name)} (${esc(contrib.handle)}) &nbsp;|&nbsp; <strong>Role:</strong> ${esc(contrib.orgCategory ? `${contrib.role} · ${contrib.orgCategory}` : contrib.role)}</div>
-            <div><strong>Email:</strong> ${esc(contrib.email)} &nbsp;|&nbsp; <strong>Status:</strong> ${esc(contrib.verified)} &nbsp;|&nbsp; <strong>Report Generated:</strong> ${esc(new Date().toLocaleString())}</div>
-          </div>
-
-          <h2>Proof of Work Contributions (${picked.length} Records)</h2>
-          <table>
-            <thead>
-              <tr>
-                <th style="width:72px">Photo</th>
-                <th style="width:28%">Location & Full Address</th>
-                <th style="width:14%">Stage & Days</th>
-                <th style="width:16%">Timestamp</th>
-                <th style="width:12%">Handle</th>
-                <th style="width:16%">Pin Link</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${picked
-                .map(
-                  r => `
-                <tr>
-                  <td>${r.thumb ? `<img class="pdf-thumb" src="${esc(r.thumb)}" alt="" />` : "—"}</td>
-                  <td>
-                    <b>${esc(r.locationName)}</b><br />
-                    <span class="muted">${esc(r.fullAddress)}</span><br />
-                    <span class="muted">GPS: ${esc(r.lat)}, ${esc(r.lng)}</span>
-                  </td>
-                  <td>
-                    <b>${esc(r.stage)}</b><br />
-                    <span class="${r.condition === "cleaned" ? "badge-clean" : "badge-unclean"}">${esc(r.daysStatus)}</span>
-                  </td>
-                  <td>${esc(r.time)}</td>
-                  <td>${esc(r.handle)}</td>
-                  <td><a href="${esc(r.pinLink)}">${esc(r.pinLink)}</a></td>
-                </tr>
-              `
-                )
-                .join("")}
-            </tbody>
-          </table>
           <script>window.print();<\/script>
         </body>
       </html>
@@ -343,7 +508,7 @@
   function syncExportControlsUI() {
     const modeButtons = [
       { id: "makeCardBtn", format: "card", label: "Generate Social Card" },
-      { id: "exportPdfBtn", format: "pdf", label: "Download PDF" },
+      { id: "exportPdfBtn", format: "pdf", label: "Download Contract Note PDF" },
       { id: "exportCsvBtn", format: "csv", label: "Download Excel / CSV" },
       { id: "exportJsonBtn", format: "json", label: "Download JSON" }
     ];
