@@ -215,9 +215,10 @@
                 <option value="cleaned">Cleaned (verified clean)</option>
               </select>
             </label>
-            <label class="camera-upload-box">
+            <button type="button" id="updateCheckGpsBtn" class="btn outline full">Check GPS and unlock camera</button>
+            <label class="camera-upload-box hidden" id="updateCameraLabel">
               <span>📷 Current Photo <i>*</i></span>
-              <input id="updatePhoto" type="file" accept="image/*" capture="environment" required />
+              <input id="updatePhoto" type="file" accept="image/*" capture="environment" required disabled />
             </label>
             <div id="updatePreview" class="photo-preview"></div>
             <div class="sheet-actions">
@@ -227,27 +228,9 @@
           </form>
         </div>
 
-        <!-- Inline Before / Mid / After Cleanup Form -->
+        <!-- Staged cleanup uploads are rendered here by js/site-updates.js -->
         <div id="cleanupWrap" class="inline-subform hidden">
-          <h3>Before / Mid / After Cleanup</h3>
-          <form id="cleanupForm" class="sheet-form">
-            <label>Carried out by
-              <select id="cleanupActor">
-                <option value="Public / community">Public / community</option>
-                <option value="Verified organisation / youth / govt">Verified organisation / youth / govt</option>
-              </select>
-            </label>
-            <div class="stage-grid">
-              <label>Before <i>*</i><input id="beforePhoto" type="file" accept="image/*" required /></label>
-              <label>Mid <i>*</i><input id="midPhoto" type="file" accept="image/*" required /></label>
-              <label>After <i>*</i><input id="afterPhoto" type="file" accept="image/*" required /></label>
-            </div>
-            <div id="cleanupPreview" class="history-images"></div>
-            <div class="sheet-actions">
-              <button type="button" id="cancelCleanupBtn" class="btn light">Cancel</button>
-              <button type="submit" class="btn primary">Publish Cleanup</button>
-            </div>
-          </form>
+          <p class="sheet-hint">Loading cleanup progress…</p>
         </div>
       </div>
     </section>
