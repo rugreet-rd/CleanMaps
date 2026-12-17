@@ -2,130 +2,20 @@
   "use strict";
 
   const CM = window.CleanMap;
-  const { $, CONFIG, STATE, uid, timeStr, cleanHandle, saveJson, toast } = CM;
+  const { $, CONFIG, STATE, esc, uid, timeStr, cleanHandle, pinShareUrl, saveJson, toast } = CM;
 
-  async function reverseGeocodeDraft() {
-    if (!STATE.draftPoint) return;
-    const { lat, lng } = STATE.draftPoint;
-    if ($("coordsText")) {
-      $("coordsText").textContent = `${lat.toFixed(6)}, ${lng.toFixed(6)} (within 50m GPS)`;
-    }
-    if ($("pinAddress")) {
-      $("pinAddress").value = "Looking up address…";
-    }
-    try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`,
-        { headers: { "Accept-Language": "en" } }
-      );
-      if (!res.ok) throw new Error();
-      const data = await res.json();
-      if ($("pinAddress")) {
-        $("pinAddress").value = data.display_name || "Address unavailable";
-      }
-      const postcode = data.address?.postcode || "";
-      const village = data.address?.village || data.address?.suburb || data.address?.town || "";
-      if ($("pinArea") && !$("pinArea").value.trim() && (village || postcode)) {
-        $("pinArea").value = [village, postcode].filter(Boolean).join(" - ");
-      }
-    } catch (_) {
-      if ($("pinAddress")) {
-        $("pinAddress").value = "Offline / address lookup unavailable";
-      }
-    }
-  }
+  let activeUpdateSiteId = null;
+  let activeCleanupSiteId = null;
+  let activeCleanupSessionId = null;
+  let localGpsChecks = {};
 
-  CM.setDraftPoint = async function setDraftPoint(latlng, { panForHalfSheet = false } = {}) {
-    const map = CM.getMap();
-    if (!map) return;
-
-    const targetLat = Number(latlng.lat);
-    const targetLng = Number(latlng.lng);
-
-    // Enforce 50m radius from user's live GPS before placing draft marker
-    try {
-      await CM.verifyWithinRadius(targetLat, targetLng, CONFIG.MAX_GPS_RADIUS_METERS);
-    } catch (err) {
-      toast(err.message);
-      if (STATE.draftMarker && STATE.draftPoint) {
-        STATE.draftMarker.setLatLng([STATE.draftPoint.lat, STATE.draftPoint.lng]);
-      }
-      return;
-    }
-
-    STATE.draftPoint = { lat: targetLat, lng: targetLng };
-
-    if (!STATE.draftMarker) {
-      STATE.draftMarker = L.marker([STATE.draftPoint.lat, STATE.draftPoint.lng], {
-        draggable: true
-      }).addTo(map);
-      STATE.draftMarker.on("dragend", () => {
-        const pos = STATE.draftMarker.getLatLng();
-        CM.setDraftPoint(pos, { panForHalfSheet: false });
-      });
-    } else {
-      STATE.draftMarker.setLatLng([STATE.draftPoint.lat, STATE.draftPoint.lng]);
-    }
-
-    if (panForHalfSheet) {
-      const targetZoom = Math.max(map.getZoom(), 17);
-      const pt = map.project([STATE.draftPoint.lat, STATE.draftPoint.lng], targetZoom);
-      const offsetPt = L.point(pt.x, pt.y + window.innerHeight * 0.18);
-      const adjustedCenter = map.unproject(offsetPt, targetZoom);
-      map.setView(adjustedCenter, targetZoom, { animate: true });
-    }
-
-    reverseGeocodeDraft();
-  };
-
-  CM.openCreatePinAtPoint = async function openCreatePinAtPoint(latlng, opts = { panForHalfSheet: true }) {
-    if (latlng) {
-      try {
-        await CM.verifyWithinRadius(latlng.lat, latlng.lng, CONFIG.MAX_GPS_RADIUS_METERS);
-      } catch (err) {
-        toast(err.message);
-        return;
-      }
-    }
-    STATE.placingPin = true;
-    CM.openSheet("createPinSheet", 50);
-    if (latlng) {
-      await CM.setDraftPoint(latlng, opts);
-    }
-  };
-
-  CM.cancelDraftPin = function cancelDraftPin(skipSheetClose = false) {
-    STATE.placingPin = false;
-    STATE.draftPoint = null;
-    const map = CM.getMap();
-    if (STATE.draftMarker && map) {
-      map.removeLayer(STATE.draftMarker);
-      STATE.draftMarker = null;
-    }
-    $("pinForm")?.reset();
-    if ($("pinPhotoPreview")) $("pinPhotoPreview").innerHTML = "";
-    if ($("coordsText")) $("coordsText").textContent = "Tap map (within 50m) or use + GPS";
-    if (!skipSheetClose) {
-      CM.closeSheet("createPinSheet");
-    }
-  };
-
-  function lockCurrentGpsForPin() {
-    if (!navigator.geolocation) {
-      return toast("GPS is required to create a pin.");
-    }
-    toast("Locking current GPS coordinates…");
-    navigator.geolocation.getCurrentPosition(
-      pos => {
-        CM.openCreatePinAtPoint(
-          { lat: pos.coords.latitude, lng: pos.coords.longitude },
-          { panForHalfSheet: true }
-        );
-      },
-      () => toast("Could not get GPS fix. Enable location permission and try again."),
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
-    );
-  }
+  const STAGES = [
+    { key: "before", label: "Before", description: "Photograph the site before cleanup begins." },
+    { key: "mid", label: "Mid-progress", description: "Photograph the site while cleanup is in progress." },
+    { key: "after", label: "After", description: "Photograph the site after cleanup is complete." }
+  ];
+  const MAX_DISTANCE_M = 50;
+  const MAX_ACCURACY_M = 50;
 
   function activeActorMeta() {
     if (STATE.currentUser) {
@@ -140,127 +30,541 @@
     return { id: null, name: "Community contributor", handle: "" };
   }
 
-  $("addPinFab")?.addEventListener("click", lockCurrentGpsForPin);
-  $("useCurrentGpsBtn")?.addEventListener("click", lockCurrentGpsForPin);
-  $("cancelPinBtn")?.addEventListener("click", () => CM.cancelDraftPin(false));
+  function contributorCategory(userId) {
+    const profile = userId ? STATE.profilesMap[userId] : null;
+    if (!profile) return "Individual";
+    if (profile.role === "organization") return profile.orgCategory || "Organisation";
+    if (profile.role === "worker") {
+      const parent = profile.parentOrgId ? STATE.profilesMap[profile.parentOrgId] : null;
+      const parentType = parent?.orgCategory || "Organisation";
+      return `${parentType} · Worker`;
+    }
+    return "Individual";
+  }
 
-  // Enforce 50m proximity immediately when selecting/capturing site photo
-  $("sitePhoto")?.addEventListener("change", async () => {
-    const file = $("sitePhoto").files[0];
-    if ($("pinPhotoPreview")) $("pinPhotoPreview").innerHTML = "";
-    if (!file) return;
+  function contributorCategoryMarkup(userId) {
+    return `<span class="contributor-category">${esc(contributorCategory(userId))}</span>`;
+  }
 
-    if (!STATE.draftPoint) {
-      $("sitePhoto").value = "";
-      return toast("Select pin coordinates within 50m of your GPS first.");
+  function haversineMeters(lat1, lon1, lat2, lon2) {
+    const rad = value => value * Math.PI / 180;
+    const dLat = rad(lat2 - lat1);
+    const dLon = rad(lon2 - lon1);
+    const a = Math.sin(dLat / 2) ** 2 +
+      Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function getFreshGps(site) {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error("GPS is not available on this device."));
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(position => {
+        const gps = {
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          accuracy: position.coords.accuracy
+        };
+        if (!Number.isFinite(gps.accuracy) || gps.accuracy > MAX_ACCURACY_M) {
+          reject(new Error(`GPS accuracy is too low (${Math.round(gps.accuracy || 0)} m). Move to an open area and try again. Accuracy must be ${MAX_ACCURACY_M} m or better.`));
+          return;
+        }
+        const distance = haversineMeters(site.lat, site.lng, gps.lat, gps.lng);
+        if (distance > MAX_DISTANCE_M) {
+          reject(new Error(`You are approximately ${Math.round(distance)} m from this pin. Cleanup photos can only be submitted within ${MAX_DISTANCE_M} m.`));
+          return;
+        }
+        resolve({ ...gps, distance, checkedAt: Date.now() });
+      }, error => {
+        const message = error.code === 1
+          ? "Location permission was denied. Allow location access and try again."
+          : "Could not get your current GPS location. Please try again.";
+        reject(new Error(message));
+      }, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+    });
+  }
+
+  function formatStageMeta(stage) {
+    const when = stage.time || (stage.created ? timeStr(stage.created) : "Date unavailable");
+    const who = stage.by || "Community contributor";
+    const handle = stage.byHandle ? ` (${esc(stage.byHandle)})` : "";
+    return `<div class="cleanup-stage-meta"><b>${esc(when)}</b><br>Uploaded by ${esc(who)}${handle}<br>${contributorCategoryMarkup(stage.byId)}</div>`;
+  }
+
+  function renderCleanupTimeline(h) {
+    const stageMap = h.stageItems || {};
+    const legacy = h.stages || null;
+    const photos = STAGES.map(stage => {
+      const item = stageMap[stage.key];
+      const src = item?.photo || legacy?.[stage.key] || "";
+      return `<figure class="cleanup-stage-figure">
+        ${src ? `<img src="${esc(src)}" alt="${stage.label} cleanup photo">` : `<div class="cleanup-stage-empty">${stage.label}<br><small>Not submitted</small></div>`}
+        <figcaption>${stage.label}</figcaption>
+      </figure>`;
+    }).join("");
+
+    const metadata = STAGES.map(stage => {
+      const item = stageMap[stage.key];
+      if (!item && legacy?.[stage.key]) {
+        return `<div class="cleanup-stage-meta"><b>${stage.label}</b><br>${esc(h.time || "Date unavailable")}<br>Uploaded by ${CM.authorMarkup(h.byId, h.by, h.byHandle)}<br>${contributorCategoryMarkup(h.byId)}</div>`;
+      }
+      if (!item) return `<div class="cleanup-stage-meta"><b>${stage.label}</b><br><span class="sheet-hint">Awaiting photo</span></div>`;
+      return `<div class="cleanup-stage-meta"><b>${stage.label}</b><br>${esc(item.time || "Date unavailable")}<br>Uploaded by ${CM.authorMarkup(item.byId, item.by, item.byHandle)}<br>${contributorCategoryMarkup(item.byId)}</div>`;
+    }).join("");
+
+    const completed = STAGES.every(stage => Boolean(stageMap[stage.key] || legacy?.[stage.key]));
+    const count = STAGES.filter(stage => Boolean(stageMap[stage.key] || legacy?.[stage.key])).length;
+    return `<div class="history-images cleanup-history-images">${photos}</div>
+      <div class="cleanup-timeline-meta">${metadata}</div>
+      <p class="sheet-hint cleanup-progress-label">${completed ? "All three cleanup stages submitted." : `${count} of 3 stages submitted · awaiting the next photo.`}</p>`;
+  }
+
+  function renderHistoryMarkup(site) {
+    const sorted = (site.history || [])
+      .slice()
+      .sort((a, b) => (b.created || 0) - (a.created || 0));
+
+    if (!sorted.length) {
+      return `<p class="sheet-hint">No status or cleanup updates logged yet.</p>`;
     }
 
+    return sorted.map(h => {
+      if (h.type === "cleanup") {
+        const stageCount = STAGES.filter(stage => Boolean(h.stageItems?.[stage.key] || h.stages?.[stage.key])).length;
+        const heading = stageCount === 3 ? "Cleanup activity completed" : `Cleanup activity · ${stageCount}/3 stages`;
+        return `<div class="history-item">
+          <strong style="font-size:13px">${heading}</strong>
+          ${renderCleanupTimeline(h)}
+        </div>`;
+      }
+
+      const statusText = h.condition === "cleaned"
+        ? "Status update: Cleaned"
+        : "Status update: Not cleaned";
+      const mediaHtml = h.photo
+        ? `<img class="history-photo" src="${esc(h.photo)}" alt="Site update photo" />`
+        : "";
+      return `<div class="history-item">
+        <strong style="font-size:13px">${esc(h.title || "Site condition update")}</strong>
+        <p class="sheet-hint" style="margin:3px 0">${esc(statusText)} · ${CM.authorMarkup(h.byId, h.by, h.byHandle)} · ${contributorCategoryMarkup(h.byId)} · ${esc(h.time || "")}</p>
+        ${mediaHtml}
+      </div>`;
+    }).join("");
+  }
+
+  async function getOrCreateCleanupSession(site) {
+    if (STATE.supabaseClient) {
+      const { data, error } = await STATE.supabaseClient.rpc("get_or_create_cleanup_session", {
+        p_site_id: site.id
+      });
+      if (error) throw error;
+      return data;
+    }
+
+    const partial = (site.history || [])
+      .filter(item => item.type === "cleanup" && item.sessionId && !STAGES.every(stage => item.stageItems?.[stage.key]))
+      .sort((a, b) => (b.created || 0) - (a.created || 0))[0];
+    return partial?.sessionId || uid("CLSESSION-");
+  }
+
+  function currentSessionHistory(site) {
+    return (site.history || []).find(item => item.type === "cleanup" && item.sessionId === activeCleanupSessionId) || null;
+  }
+
+  function getStageItems(site) {
+    const entry = currentSessionHistory(site);
+    return entry?.stageItems || {};
+  }
+
+  function renderCleanupForm(site) {
+    const wrap = $("cleanupWrap");
+    if (!wrap) return;
+    const items = getStageItems(site);
+    const nextStage = STAGES.find(stage => !items[stage.key]);
+    const isSignedIn = !STATE.supabaseClient || Boolean(STATE.currentUser);
+
+    wrap.innerHTML = `
+      <div class="cleanup-form-inner">
+        <h3>Cleanup progress photos</h3>
+        <p class="sheet-hint">Each stage is saved separately. Any signed-in contributor can submit the next missing stage. Your GPS must be within ${MAX_DISTANCE_M} m of this pin, with accuracy of ${MAX_ACCURACY_M} m or better.</p>
+        <div class="cleanup-stage-list">
+          ${STAGES.map(stage => {
+            const item = items[stage.key];
+            if (item) {
+              return `<section class="cleanup-stage-card is-saved">
+                <div><b>${stage.label}</b><span class="cleanup-stage-state">Saved</span></div>
+                <img class="cleanup-stage-preview" src="${esc(item.photo)}" alt="${stage.label} photo">
+                ${formatStageMeta(item)}
+              </section>`;
+            }
+            const enabled = Boolean(nextStage && nextStage.key === stage.key && isSignedIn);
+            return `<section class="cleanup-stage-card ${enabled ? "is-next" : "is-locked"}" data-stage="${stage.key}">
+              <div><b>${stage.label}</b><span class="cleanup-stage-state">${enabled ? "Next photo required" : "Waiting for previous stage"}</span></div>
+              <p class="sheet-hint">${stage.description}</p>
+              ${enabled ? `
+                <button type="button" class="btn outline cleanup-check-gps" data-stage="${stage.key}">Check GPS and unlock camera</button>
+                <label class="cleanup-camera-label hidden" id="cameraLabel-${stage.key}">Take ${stage.label} photo
+                  <input type="file" accept="image/*" capture="environment" id="cleanupFile-${stage.key}" disabled>
+                </label>
+                <div class="cleanup-preview" id="cleanupPreview-${stage.key}"></div>
+                <button type="button" class="btn primary cleanup-save-stage hidden" data-stage="${stage.key}" id="saveStage-${stage.key}" disabled>Save ${stage.label} photo</button>
+              ` : `<p class="sheet-hint">This stage becomes available after the previous photo has been saved.</p>`}
+            </section>`;
+          }).join("")}
+        </div>
+        ${!isSignedIn ? `<p class="sheet-hint">Sign in under Your Profile to upload a cleanup photo.</p>` : ""}
+        <div class="sheet-actions"><button type="button" id="cancelCleanupBtn" class="btn light">Close</button></div>
+      </div>`;
+
+    $("cancelCleanupBtn")?.addEventListener("click", () => {
+      activeCleanupSiteId = null;
+      activeCleanupSessionId = null;
+      wrap.classList.add("hidden");
+    });
+
+    wrap.querySelectorAll(".cleanup-check-gps").forEach(button => {
+      button.addEventListener("click", async () => {
+        const stageKey = button.dataset.stage;
+        button.disabled = true;
+        button.textContent = "Checking your location…";
+        try {
+          const gps = await getFreshGps(site);
+          localGpsChecks[stageKey] = gps;
+          const label = $(`cameraLabel-${stageKey}`);
+          const input = $(`cleanupFile-${stageKey}`);
+          label?.classList.remove("hidden");
+          if (input) input.disabled = false;
+          button.textContent = `GPS verified · ${Math.round(gps.distance)} m from pin`;
+          button.classList.add("success");
+        } catch (err) {
+          button.disabled = false;
+          button.textContent = "Check GPS and unlock camera";
+          toast(err.message);
+        }
+      });
+    });
+
+    wrap.querySelectorAll("input[id^='cleanupFile-']").forEach(input => {
+      input.addEventListener("change", async () => {
+        const stageKey = input.id.replace("cleanupFile-", "");
+        const file = input.files?.[0];
+        const preview = $(`cleanupPreview-${stageKey}`);
+        const saveButton = $(`saveStage-${stageKey}`);
+        if (preview) preview.innerHTML = "";
+        if (!file) {
+          saveButton?.classList.add("hidden");
+          return;
+        }
+        try {
+          const data = await CM.imageData(file, 1200, 0.68);
+          if (preview) preview.innerHTML = `<img class="cleanup-stage-preview" src="${data}" alt="${stageKey} photo preview">`;
+          saveButton?.classList.remove("hidden");
+          if (saveButton) saveButton.disabled = false;
+        } catch (err) {
+          toast(err.message);
+        }
+      });
+    });
+
+    wrap.querySelectorAll(".cleanup-save-stage").forEach(button => {
+      button.addEventListener("click", () => submitCleanupStage(site, button.dataset.stage, button));
+    });
+  }
+
+  async function submitCleanupStage(site, stageKey, button) {
+    const input = $(`cleanupFile-${stageKey}`);
+    const file = input?.files?.[0];
+    if (!file) return toast("Please take a photo for this stage.");
+    if (STATE.supabaseClient && !STATE.currentUser) {
+      CM.openSheet("profileSheet");
+      return toast("Sign in under Your Profile to upload cleanup photos.");
+    }
+
+    button.disabled = true;
+    button.textContent = "Checking GPS…";
     try {
-      await CM.verifyWithinRadius(STATE.draftPoint.lat, STATE.draftPoint.lng, CONFIG.MAX_GPS_RADIUS_METERS);
-      const previewUrl = await CM.imageData(file);
-      $("pinPhotoPreview").innerHTML = `<img src="${previewUrl}" alt="Site preview" />`;
+      // Check again immediately before upload; the earlier check only unlocked the camera field.
+      const gps = await getFreshGps(site);
+      const compressed = await CM.imageData(file, 1200, 0.68);
+      const actor = activeActorMeta();
+      const nowTs = Date.now();
+      let photoUrl = compressed;
+
+      if (STATE.supabaseClient) {
+        photoUrl = await CM.uploadPhotoToSupabase(compressed, STATE.currentUser.id);
+        const { data, error } = await STATE.supabaseClient.rpc("submit_cleanup_stage", {
+          p_session_id: activeCleanupSessionId,
+          p_stage: stageKey,
+          p_photo_path: photoUrl,
+          p_actor_label: null,
+          p_device_lat: gps.lat,
+          p_device_lng: gps.lng,
+          p_device_accuracy_m: gps.accuracy
+        });
+        if (error) throw error;
+      } else {
+        site.history = site.history || [];
+        let entry = currentSessionHistory(site);
+        if (!entry) {
+          entry = {
+            id: uid("CL-"), sessionId: activeCleanupSessionId,
+            type: "cleanup", title: "Cleanup activity", condition: "reported",
+            stageItems: {}, created: nowTs, time: timeStr(nowTs)
+          };
+          site.history.push(entry);
+        }
+        entry.stageItems = entry.stageItems || {};
+        entry.stageItems[stageKey] = {
+          photo: photoUrl, by: actor.name, byHandle: actor.handle, byId: actor.id,
+          time: timeStr(nowTs), created: nowTs
+        };
+        entry.created = nowTs;
+        if (stageKey === "after") {
+          entry.condition = "cleaned";
+          site.status = "cleaned";
+        }
+        saveJson(CONFIG.SITES_KEY, STATE.sites);
+      }
+
+      localGpsChecks = {};
+      if (STATE.supabaseClient) await CM.loadSitesFromSupabase();
+      else {
+        CM.renderMapPins();
+        if (typeof CM.renderContributionsTable === "function") CM.renderContributionsTable();
+      }
+      const refreshedSite = STATE.sites.find(item => item.id === site.id) || site;
+      if (stageKey === "after") {
+        toast("After photo saved. Cleanup stages completed.");
+      } else {
+        toast(`${stageKey === "before" ? "Before" : "Mid-progress"} photo saved. The next stage is now available.`);
+      }
+      CM.openSiteDetail(refreshedSite.id);
+      if (stageKey === "after") {
+        // Completed session stays in the timeline. A new cleanup session starts
+        // only when a contributor explicitly opens the cleanup workflow again.
+        activeCleanupSiteId = null;
+        activeCleanupSessionId = null;
+        return;
+      }
+      activeCleanupSiteId = refreshedSite.id;
+      $("cleanupWrap")?.classList.remove("hidden");
+      renderCleanupForm(refreshedSite);
     } catch (err) {
-      $("sitePhoto").value = "";
+      button.disabled = false;
+      button.textContent = `Save ${stageKey === "mid" ? "Mid-progress" : stageKey[0].toUpperCase() + stageKey.slice(1)} photo`;
+      toast(err.message || "Could not save this cleanup photo.");
+    }
+  }
+
+  CM.openSiteDetail = function openSiteDetail(siteId, { silent = false } = {}) {
+    const site = STATE.sites.find(s => s.id === siteId);
+    if (!site) return;
+
+    STATE.selectedSiteId = site.id;
+    const badge = $("detailStatusBadge");
+    if (badge) {
+      const isCleaned = site.status === "cleaned";
+      badge.textContent = isCleaned ? "Cleaned" : "Not Cleaned";
+      badge.className = `status-pill ${isCleaned ? "green" : "red"}`;
+    }
+    if ($("detailTitle")) $("detailTitle").textContent = site.name;
+
+    const body = $("siteDetailsBody");
+    if (body) {
+      body.innerHTML = `
+        <div style="margin-bottom:8px">${CM.daysStatusBadge(site)} · <span class="sheet-hint">${esc(CM.LABELS[site.category] || site.category)}</span></div>
+        ${site.photo ? `<img class="history-photo" src="${esc(site.photo)}" alt="Initial site photo" />` : ""}
+        <div style="margin-top:8px;font-size:13px">
+          ${site.landmark ? `<p style="margin:4px 0"><b>Landmark:</b> ${esc(site.landmark)}</p>` : ""}
+          ${site.area ? `<p style="margin:4px 0"><b>Area / PIN:</b> ${esc(site.area)}</p>` : ""}
+          ${site.address ? `<p style="margin:4px 0"><b>Address:</b> ${esc(site.address)}</p>` : ""}
+          <p style="margin:4px 0"><b>Coordinates:</b> ${Number(site.lat).toFixed(6)}, ${Number(site.lng).toFixed(6)}</p>
+          <p style="margin:4px 0"><b>Reported by:</b> ${CM.authorMarkup(site.byId, site.by, site.byHandle)} · ${esc(site.created)}</p>
+        </div>
+        <div class="detail-actions">
+          <button type="button" class="btn primary" id="openUpdateFormBtn">＋ Update Status</button>
+          <button type="button" class="btn outline" id="openCleanupFormBtn">🧹 Before / Mid / After</button>
+          <button type="button" class="btn light" id="shareSitePinBtn">🔗 Share</button>
+        </div>
+        <h3 style="font-size:14px;margin:10px 0 6px">Site Timeline</h3>
+        ${renderHistoryMarkup(site)}
+      `;
+
+      $("openUpdateFormBtn").onclick = () => {
+        activeUpdateSiteId = site.id;
+        localGpsChecks = {};
+        if ($("updatePhoto")) { $("updatePhoto").value = ""; $("updatePhoto").disabled = true; }
+        if ($("updateCameraLabel")) $("updateCameraLabel").classList.add("hidden");
+        if ($("updateCheckGpsBtn")) { $("updateCheckGpsBtn").disabled = false; $("updateCheckGpsBtn").textContent = "Check GPS and unlock camera"; $("updateCheckGpsBtn").classList.remove("success"); }
+        activeCleanupSiteId = null;
+        activeCleanupSessionId = null;
+        $("cleanupWrap")?.classList.add("hidden");
+        $("updateForm")?.reset();
+        if ($("updatePreview")) $("updatePreview").innerHTML = "";
+        $("updateWrap")?.classList.remove("hidden");
+        $("updateWrap")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      };
+
+      $("openCleanupFormBtn").onclick = async () => {
+        if (STATE.supabaseClient && !STATE.currentUser) {
+          CM.openSheet("profileSheet");
+          return toast("Sign in under Your Profile to contribute cleanup photos.");
+        }
+        activeCleanupSiteId = site.id;
+        activeUpdateSiteId = null;
+        localGpsChecks = {};
+        $("updateWrap")?.classList.add("hidden");
+        const wrap = $("cleanupWrap");
+        if (wrap) {
+          wrap.classList.remove("hidden");
+          wrap.innerHTML = `<p class="sheet-hint">Loading cleanup progress…</p>`;
+        }
+        try {
+          activeCleanupSessionId = await getOrCreateCleanupSession(site);
+          if (STATE.supabaseClient) {
+            const { data, error } = await STATE.supabaseClient
+              .from("site_updates")
+              .select("*")
+              .eq("cleanup_session_id", activeCleanupSessionId)
+              .order("created_at", { ascending: true });
+            if (error) throw error;
+            const sessionEntry = (site.history || []).find(item => item.sessionId === activeCleanupSessionId);
+            const stageItems = {};
+            (data || []).forEach(row => {
+              const prof = row.submitted_by ? STATE.profilesMap[row.submitted_by] : null;
+              stageItems[row.stage] = {
+                photo: row.photo_path,
+                by: prof?.displayName || row.submitted_by_name || "Community contributor",
+                byHandle: prof?.handle || row.submitted_by_handle || "",
+                byId: row.submitted_by || null,
+                time: timeStr(new Date(row.created_at).getTime()),
+                created: new Date(row.created_at).getTime()
+              };
+            });
+            site.history = site.history || [];
+            let entry = sessionEntry || site.history.find(item => item.type === "cleanup" && item.sessionId === activeCleanupSessionId);
+            if (!entry) {
+              entry = { id: activeCleanupSessionId, sessionId: activeCleanupSessionId, type: "cleanup", title: "Cleanup activity", stageItems, created: Date.now() };
+              site.history.push(entry);
+            } else {
+              entry.stageItems = stageItems;
+            }
+          }
+          renderCleanupForm(site);
+          wrap?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        } catch (err) {
+          if (wrap) wrap.innerHTML = `<p class="sheet-hint">Could not load cleanup progress: ${esc(err.message)}</p><button type="button" class="btn light" id="cancelCleanupBtn">Close</button>`;
+          $("cancelCleanupBtn")?.addEventListener("click", () => wrap?.classList.add("hidden"));
+        }
+      };
+
+      $("shareSitePinBtn").onclick = async () => {
+        const url = pinShareUrl(site.id);
+        if (navigator.share) {
+          try { await navigator.share({ title: site.name, url }); return; } catch (_) {}
+        }
+        try {
+          await navigator.clipboard.writeText(url);
+          toast("Pin link copied to clipboard.");
+        } catch (_) { prompt("Copy pin link:", url); }
+      };
+    }
+
+    $("updateWrap")?.classList.add("hidden");
+    $("cleanupWrap")?.classList.add("hidden");
+    if (!silent) CM.openSheet("siteDetailSheet");
+  };
+
+  $("cancelUpdateBtn")?.addEventListener("click", () => {
+    activeUpdateSiteId = null;
+    localGpsChecks = {};
+    $("updateWrap")?.classList.add("hidden");
+  });
+
+  // The update camera field stays disabled until a fresh GPS check passes.
+  $("updateCheckGpsBtn")?.addEventListener("click", async () => {
+    const site = STATE.sites.find(item => item.id === activeUpdateSiteId);
+    if (!site) return toast("Open a site pin before checking GPS.");
+    const button = $("updateCheckGpsBtn");
+    const input = $("updatePhoto");
+    button.disabled = true;
+    button.textContent = "Checking your location…";
+    try {
+      const gps = await getFreshGps(site);
+      localGpsChecks.update = gps;
+      if (input) input.disabled = false;
+      $("updateCameraLabel")?.classList.remove("hidden");
+      button.textContent = `GPS verified · ${Math.round(gps.distance)} m from pin`;
+      button.classList.add("success");
+    } catch (err) {
+      button.disabled = false;
+      button.textContent = "Check GPS and unlock camera";
       toast(err.message);
     }
   });
 
-  $("pinForm")?.addEventListener("submit", async e => {
-    e.preventDefault();
-    if (!STATE.draftPoint) {
-      return toast("Select pin coordinates within 50m of your GPS first.");
-    }
-    const file = $("sitePhoto").files[0];
-    if (!file) {
-      return toast("Capture a live site photo using your camera.");
-    }
-
+  $("updatePhoto")?.addEventListener("change", async () => {
+    const file = $("updatePhoto").files[0];
+    if ($("updatePreview")) $("updatePreview").innerHTML = "";
+    if (!file) return;
     try {
-      // Re-verify 50m GPS proximity right before upload
-      await CM.verifyWithinRadius(STATE.draftPoint.lat, STATE.draftPoint.lng, CONFIG.MAX_GPS_RADIUS_METERS);
+      const url = await CM.imageData(file, 1200, 0.68);
+      $("updatePreview").innerHTML = `<img src="${url}" alt="Status update preview" />`;
+    } catch (err) { toast(err.message); }
+  });
 
-      const compressed = await CM.imageData(file);
-      const name = $("pinName").value.trim();
-      const category = $("pinCategory").value;
-      const initialStatus = $("pinInitialStatus")?.value || "reported";
-      const area = $("pinArea").value.trim();
-      const landmark = $("pinLandmark").value.trim();
-      const address = $("pinAddress").value.trim();
+  $("updateForm")?.addEventListener("submit", async e => {
+    e.preventDefault();
+    if (!activeUpdateSiteId) return;
+    const site = STATE.sites.find(s => s.id === activeUpdateSiteId);
+    if (!site) return;
+    const file = $("updatePhoto").files[0];
+    if (!localGpsChecks.update) return toast("First tap Check GPS and unlock camera at the site.");
+    if (!file) return toast("Please capture a photo.");
+    try {
+      // Re-check GPS immediately before upload; the unlock check alone is not enough.
+      const gps = await getFreshGps(site);
+      const condition = $("updateCondition").value;
+      const compressed = await CM.imageData(file, 1200, 0.68);
       const actor = activeActorMeta();
       const nowTs = Date.now();
-      const { lat, lng } = STATE.draftPoint;
-
       if (STATE.supabaseClient) {
-        await CM.ensureRestoredSession();
         if (!STATE.currentUser) {
           CM.openSheet("profileSheet");
-          return toast("Sign in under Your Profile to publish pins.");
+          return toast("Sign in under Your Profile to post updates.");
         }
-        const pinId = uid();
         const photoUrl = await CM.uploadPhotoToSupabase(compressed, STATE.currentUser.id);
-
-        const { error: insErr } = await STATE.supabaseClient.from("sites").insert({
-          id: pinId,
-          name,
-          category,
-          landmark,
-          area,
-          address,
-          lat,
-          lng,
-          initial_photo_path: photoUrl,
-          status: initialStatus,
-          submitted_by: STATE.currentUser.id,
-          submitted_by_name: actor.name,
-          submitted_by_handle: actor.handle
+        const { error: updErr } = await STATE.supabaseClient.rpc("submit_site_condition_update", {
+          p_site_id: site.id,
+          p_condition: condition,
+          p_photo_path: photoUrl,
+          p_device_lat: gps.lat,
+          p_device_lng: gps.lng,
+          p_device_accuracy_m: gps.accuracy
         });
-        if (insErr) throw insErr;
-
-        await STATE.supabaseClient.from("site_updates").insert({
-          site_id: pinId,
-          update_kind: "condition",
-          condition: initialStatus,
-          photo_path: photoUrl,
-          submitted_by: STATE.currentUser.id,
-          submitted_by_name: actor.name,
-          submitted_by_handle: actor.handle
-        });
-
-        CM.cancelDraftPin(false);
+        if (updErr) throw updErr;
+        const siteId = site.id;
+        $("updateWrap")?.classList.add("hidden");
         await CM.loadSitesFromSupabase();
-        CM.panToCoords(lat, lng, 16);
-        if (typeof CM.openSiteDetail === "function") CM.openSiteDetail(pinId);
-        toast("Location pin published.");
+        CM.openSiteDetail(siteId);
+        toast("Site status update published.");
       } else {
-        const newSite = {
-          id: uid(),
-          name,
-          category,
-          landmark,
-          area,
-          address,
-          lat,
-          lng,
-          photo: compressed,
-          by: actor.name,
-          byHandle: actor.handle,
-          byId: actor.id,
-          created: timeStr(nowTs),
-          createdTs: nowTs,
-          status: initialStatus,
-          history: []
-        };
-        STATE.sites.push(newSite);
+        site.history = site.history || [];
+        site.history.push({
+          id: uid("UP-"), type: "condition", title: "Site condition update", condition,
+          photo: compressed, by: actor.name, byHandle: actor.handle, byId: actor.id,
+          time: timeStr(nowTs), created: nowTs
+        });
+        site.status = condition;
         saveJson(CONFIG.SITES_KEY, STATE.sites);
-        CM.cancelDraftPin(false);
+        $("updateWrap")?.classList.add("hidden");
         CM.renderMapPins();
         if (typeof CM.renderContributionsTable === "function") CM.renderContributionsTable();
-        CM.panToCoords(lat, lng, 16);
-        if (typeof CM.openSiteDetail === "function") CM.openSiteDetail(newSite.id);
-        toast("Pin saved locally.");
+        CM.openSiteDetail(site.id);
+        toast("Site status update saved.");
       }
-    } catch (err) {
-      toast(err.message || "Could not save location pin.");
-    }
+    } catch (err) { toast(err.message || "Could not publish status update."); }
   });
 })();
