@@ -30,6 +30,22 @@
     return { id: null, name: "Community contributor", handle: "" };
   }
 
+  function contributorCategory(userId) {
+    const profile = userId ? STATE.profilesMap[userId] : null;
+    if (!profile) return "Individual";
+    if (profile.role === "organization") return profile.orgCategory || "Organisation";
+    if (profile.role === "worker") {
+      const parent = profile.parentOrgId ? STATE.profilesMap[profile.parentOrgId] : null;
+      const parentType = parent?.orgCategory || "Organisation";
+      return `${parentType} · Worker`;
+    }
+    return "Individual";
+  }
+
+  function contributorCategoryMarkup(userId) {
+    return `<span class="contributor-category">${esc(contributorCategory(userId))}</span>`;
+  }
+
   function haversineMeters(lat1, lon1, lat2, lon2) {
     const rad = value => value * Math.PI / 180;
     const dLat = rad(lat2 - lat1);
@@ -74,7 +90,7 @@
     const when = stage.time || (stage.created ? timeStr(stage.created) : "Date unavailable");
     const who = stage.by || "Community contributor";
     const handle = stage.byHandle ? ` (${esc(stage.byHandle)})` : "";
-    return `<div class="cleanup-stage-meta"><b>${esc(when)}</b><br>Uploaded by ${esc(who)}${handle}</div>`;
+    return `<div class="cleanup-stage-meta"><b>${esc(when)}</b><br>Uploaded by ${esc(who)}${handle}<br>${contributorCategoryMarkup(stage.byId)}</div>`;
   }
 
   function renderCleanupTimeline(h) {
@@ -92,10 +108,10 @@
     const metadata = STAGES.map(stage => {
       const item = stageMap[stage.key];
       if (!item && legacy?.[stage.key]) {
-        return `<div class="cleanup-stage-meta"><b>${stage.label}</b><br>${esc(h.time || "Date unavailable")}<br>Uploaded by ${CM.authorMarkup(h.byId, h.by, h.byHandle)}</div>`;
+        return `<div class="cleanup-stage-meta"><b>${stage.label}</b><br>${esc(h.time || "Date unavailable")}<br>Uploaded by ${CM.authorMarkup(h.byId, h.by, h.byHandle)}<br>${contributorCategoryMarkup(h.byId)}</div>`;
       }
       if (!item) return `<div class="cleanup-stage-meta"><b>${stage.label}</b><br><span class="sheet-hint">Awaiting photo</span></div>`;
-      return `<div class="cleanup-stage-meta"><b>${stage.label}</b><br>${esc(item.time || "Date unavailable")}<br>Uploaded by ${CM.authorMarkup(item.byId, item.by, item.byHandle)}</div>`;
+      return `<div class="cleanup-stage-meta"><b>${stage.label}</b><br>${esc(item.time || "Date unavailable")}<br>Uploaded by ${CM.authorMarkup(item.byId, item.by, item.byHandle)}<br>${contributorCategoryMarkup(item.byId)}</div>`;
     }).join("");
 
     const completed = STAGES.every(stage => Boolean(stageMap[stage.key] || legacy?.[stage.key]));
@@ -132,7 +148,7 @@
         : "";
       return `<div class="history-item">
         <strong style="font-size:13px">${esc(h.title || "Site condition update")}</strong>
-        <p class="sheet-hint" style="margin:3px 0">${esc(statusText)} · ${CM.authorMarkup(h.byId, h.by, h.byHandle)} · ${esc(h.time || "")}</p>
+        <p class="sheet-hint" style="margin:3px 0">${esc(statusText)} · ${CM.authorMarkup(h.byId, h.by, h.byHandle)} · ${contributorCategoryMarkup(h.byId)} · ${esc(h.time || "")}</p>
         ${mediaHtml}
       </div>`;
     }).join("");
@@ -173,9 +189,6 @@
       <div class="cleanup-form-inner">
         <h3>Cleanup progress photos</h3>
         <p class="sheet-hint">Each stage is saved separately. Any signed-in contributor can submit the next missing stage. Your GPS must be within ${MAX_DISTANCE_M} m of this pin, with accuracy of ${MAX_ACCURACY_M} m or better.</p>
-        <label class="cleanup-actor-label">Cleanup carried out by
-          <select id="cleanupActor"><option value="Public / community">Public / community</option><option value="Government authority" disabled>Government authority — Coming soon</option></select>
-        </label>
         <div class="cleanup-stage-list">
           ${STAGES.map(stage => {
             const item = items[stage.key];
@@ -276,7 +289,6 @@
       const gps = await getFreshGps(site);
       const compressed = await CM.imageData(file, 1200, 0.68);
       const actor = activeActorMeta();
-      const actorLabel = $("cleanupActor")?.value || "Public / community";
       const nowTs = Date.now();
       let photoUrl = compressed;
 
@@ -286,7 +298,7 @@
           p_session_id: activeCleanupSessionId,
           p_stage: stageKey,
           p_photo_path: photoUrl,
-          p_actor_label: actorLabel,
+          p_actor_label: null,
           p_device_lat: gps.lat,
           p_device_lng: gps.lng,
           p_device_accuracy_m: gps.accuracy
@@ -382,6 +394,10 @@
 
       $("openUpdateFormBtn").onclick = () => {
         activeUpdateSiteId = site.id;
+        localGpsChecks = {};
+        if ($("updatePhoto")) { $("updatePhoto").value = ""; $("updatePhoto").disabled = true; }
+        if ($("updateCameraLabel")) $("updateCameraLabel").classList.add("hidden");
+        if ($("updateCheckGpsBtn")) { $("updateCheckGpsBtn").disabled = false; $("updateCheckGpsBtn").textContent = "Check GPS and unlock camera"; $("updateCheckGpsBtn").classList.remove("success"); }
         activeCleanupSiteId = null;
         activeCleanupSessionId = null;
         $("cleanupWrap")?.classList.add("hidden");
@@ -463,7 +479,30 @@
 
   $("cancelUpdateBtn")?.addEventListener("click", () => {
     activeUpdateSiteId = null;
+    localGpsChecks = {};
     $("updateWrap")?.classList.add("hidden");
+  });
+
+  // The update camera field stays disabled until a fresh GPS check passes.
+  $("updateCheckGpsBtn")?.addEventListener("click", async () => {
+    const site = STATE.sites.find(item => item.id === activeUpdateSiteId);
+    if (!site) return toast("Open a site pin before checking GPS.");
+    const button = $("updateCheckGpsBtn");
+    const input = $("updatePhoto");
+    button.disabled = true;
+    button.textContent = "Checking your location…";
+    try {
+      const gps = await getFreshGps(site);
+      localGpsChecks.update = gps;
+      if (input) input.disabled = false;
+      $("updateCameraLabel")?.classList.remove("hidden");
+      button.textContent = `GPS verified · ${Math.round(gps.distance)} m from pin`;
+      button.classList.add("success");
+    } catch (err) {
+      button.disabled = false;
+      button.textContent = "Check GPS and unlock camera";
+      toast(err.message);
+    }
   });
 
   $("updatePhoto")?.addEventListener("change", async () => {
@@ -482,8 +521,11 @@
     const site = STATE.sites.find(s => s.id === activeUpdateSiteId);
     if (!site) return;
     const file = $("updatePhoto").files[0];
-    if (!file) return toast("Please capture or select a photo.");
+    if (!localGpsChecks.update) return toast("First tap Check GPS and unlock camera at the site.");
+    if (!file) return toast("Please capture a photo.");
     try {
+      // Re-check GPS immediately before upload; the unlock check alone is not enough.
+      const gps = await getFreshGps(site);
       const condition = $("updateCondition").value;
       const compressed = await CM.imageData(file, 1200, 0.68);
       const actor = activeActorMeta();
@@ -494,13 +536,15 @@
           return toast("Sign in under Your Profile to post updates.");
         }
         const photoUrl = await CM.uploadPhotoToSupabase(compressed, STATE.currentUser.id);
-        const { error: updErr } = await STATE.supabaseClient.from("site_updates").insert({
-          site_id: site.id, update_kind: "condition", condition, photo_path: photoUrl,
-          submitted_by: STATE.currentUser.id, submitted_by_name: actor.name, submitted_by_handle: actor.handle
+        const { error: updErr } = await STATE.supabaseClient.rpc("submit_site_condition_update", {
+          p_site_id: site.id,
+          p_condition: condition,
+          p_photo_path: photoUrl,
+          p_device_lat: gps.lat,
+          p_device_lng: gps.lng,
+          p_device_accuracy_m: gps.accuracy
         });
         if (updErr) throw updErr;
-        const { error: siteErr } = await STATE.supabaseClient.from("sites").update({ status: condition }).eq("id", site.id);
-        if (siteErr) throw siteErr;
         const siteId = site.id;
         $("updateWrap")?.classList.add("hidden");
         await CM.loadSitesFromSupabase();
