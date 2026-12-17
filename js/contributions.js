@@ -26,6 +26,53 @@
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
 
+  function getContributorInfo() {
+    const user = STATE.currentUser;
+    if (!user) {
+      return {
+        name: "Guest",
+        handle: "—",
+        email: "—",
+        role: "—",
+        orgCategory: "",
+        verified: "No"
+      };
+    }
+    const prof = STATE.profilesMap[user.id] || {};
+    const rawHandle = prof.handle || (user.email || "").split("@")[0] || "user";
+    return {
+      name: prof.displayName || user.user_metadata?.full_name || rawHandle,
+      handle: `@${cleanHandle(rawHandle)}`,
+      email: user.email || "—",
+      role: prof.role || "citizen",
+      orgCategory: prof.role === "organization" ? (prof.orgCategory || "") : "",
+      verified: prof.verified ? "Verified" : prof.pendingReview ? "Pending Review" : "Unverified"
+    };
+  }
+
+  function formatDaysStatus(condition, eventTs) {
+    if (!eventTs || !Number.isFinite(Number(eventTs))) return "—";
+    const days = Math.max(0, Math.floor((Date.now() - Number(eventTs)) / 86400000));
+    const isCleaned = condition === "cleaned";
+    if (days === 0) {
+      return isCleaned ? "Cleaned today" : "0 days (Not cleaned)";
+    }
+    const unit = days === 1 ? "day" : "days";
+    return isCleaned ? `${days} ${unit} ago (Cleaned)` : `${days} ${unit} (Not cleaned)`;
+  }
+
+  function buildFullAddress(site) {
+    const parts = [site.address, site.landmark, site.area].map(v => String(v || "").trim()).filter(Boolean);
+    // Deduplicate if address already contains area or landmark
+    const unique = [];
+    parts.forEach(p => {
+      if (!unique.some(u => u.toLowerCase().includes(p.toLowerCase()))) {
+        unique.push(p);
+      }
+    });
+    return unique.join(", ") || "Address not recorded";
+  }
+
   CM.collectUserContributionRows = function collectUserContributionRows() {
     if (!STATE.currentUser) return [];
 
@@ -38,11 +85,16 @@
 
     const rows = [];
     STATE.sites.forEach(site => {
+      const fullAddress = buildFullAddress(site);
+
       if (site.byId && allowedUserIds.has(site.byId)) {
         const handleName = STATE.profilesMap[site.byId]?.handle || site.byHandle;
+        const createdTs = site.createdTs || (site.created ? Date.parse(site.created) : null);
+        const cond = site.status || "reported";
         rows.push({
           id: site.id,
           locationName: site.name,
+          fullAddress,
           lat: Number(site.lat).toFixed(6),
           lng: Number(site.lng).toFixed(6),
           pinLink: pinShareUrl(site.id),
@@ -50,17 +102,22 @@
           thumb: site.photo || "",
           handle: handleName ? `@${cleanHandle(handleName)}` : site.by,
           stage: "Initial Pin",
-          condition: site.status || "reported",
-          time: site.created
+          condition: cond,
+          time: site.created || (createdTs ? new Date(createdTs).toLocaleString() : "—"),
+          timestampMs: createdTs || 0,
+          daysStatus: formatDaysStatus(cond, createdTs)
         });
       }
 
       (site.history || []).forEach(h => {
         if (h.byId && allowedUserIds.has(h.byId)) {
           const handleName = STATE.profilesMap[h.byId]?.handle || h.byHandle;
+          const updTs = h.created || (h.time ? Date.parse(h.time) : null);
+          const cond = h.condition || (h.type === "cleanup" ? "cleaned" : "reported");
           rows.push({
             id: h.id || site.id,
             locationName: site.name,
+            fullAddress,
             lat: Number(site.lat).toFixed(6),
             lng: Number(site.lng).toFixed(6),
             pinLink: pinShareUrl(site.id),
@@ -69,18 +126,25 @@
             handle: handleName ? `@${cleanHandle(handleName)}` : h.by,
             stage:
               h.type === "cleanup"
-                ? "Before/Mid/After"
+                ? h.stage === "before"
+                  ? "Cleanup: Before"
+                  : h.stage === "mid"
+                    ? "Cleanup: Mid"
+                    : "Before/Mid/After"
                 : h.condition === "cleaned"
                   ? "Cleaned"
                   : "Not cleaned",
-            condition: h.condition || (h.type === "cleanup" ? "cleaned" : "reported"),
-            time: h.time
+            condition: cond,
+            time: h.time || (updTs ? new Date(updTs).toLocaleString() : "—"),
+            timestampMs: updTs || 0,
+            daysStatus: formatDaysStatus(cond, updTs)
           });
         }
       });
     });
 
-    return rows;
+    // Sort newest first so latest updates appear at the top
+    return rows.sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0));
   };
 
   CM.getSelectedContributionRows = function getSelectedContributionRows() {
@@ -102,6 +166,7 @@
     if (!picked.length) return toast("Select at least one row to download.");
     const payload = {
       organization: COMPANY_INFO,
+      contributor: getContributorInfo(),
       exportedAt: new Date().toISOString(),
       totalRecords: picked.length,
       contributions: picked
@@ -115,19 +180,51 @@
     const picked = CM.getSelectedContributionRows();
     if (!picked.length) return toast("Select at least one row to download.");
 
+    const contrib = getContributorInfo();
     const metaLines = [
       [csvCell("Organization"), csvCell(COMPANY_INFO.companyName)].join(","),
       [csvCell("Software"), csvCell(COMPANY_INFO.softwareName)].join(","),
       [csvCell("Business Registration Number"), csvCell(COMPANY_INFO.registrationNumber)].join(","),
-      [csvCell("Address"), csvCell(COMPANY_INFO.address)].join(","),
-      [csvCell("Email"), csvCell(COMPANY_INFO.email)].join(","),
-      [csvCell("Mobile"), csvCell(COMPANY_INFO.mobile)].join(","),
+      [csvCell("Company Address"), csvCell(COMPANY_INFO.address)].join(","),
+      [csvCell("Company Email"), csvCell(COMPANY_INFO.email)].join(","),
+      [csvCell("Company Mobile"), csvCell(COMPANY_INFO.mobile)].join(","),
+      "",
+      [csvCell("Contributor Name"), csvCell(contrib.name)].join(","),
+      [csvCell("Contributor Handle"), csvCell(contrib.handle)].join(","),
+      [csvCell("Contributor Email"), csvCell(contrib.email)].join(","),
+      [csvCell("Account Role"), csvCell(contrib.orgCategory ? `${contrib.role} (${contrib.orgCategory})` : contrib.role)].join(","),
+      [csvCell("Verification Status"), csvCell(contrib.verified)].join(","),
+      [csvCell("Exported On"), csvCell(new Date().toLocaleString())].join(","),
       ""
     ];
 
-    const headers = ["locationName", "lat", "lng", "pinLink", "imageLink", "handle", "stage", "time"];
+    const headers = [
+      "locationName",
+      "fullAddress",
+      "lat",
+      "lng",
+      "stage",
+      "daysStatus",
+      "time",
+      "handle",
+      "pinLink",
+      "imageLink"
+    ];
+    const headerLabels = [
+      "Location Name",
+      "Full Address",
+      "Latitude",
+      "Longitude",
+      "Stage / Action",
+      "Days Since (Status)",
+      "Timestamp",
+      "Handle",
+      "Pin Link",
+      "Photo Link"
+    ];
+
     const tableLines = [
-      headers.map(csvCell).join(","),
+      headerLabels.map(csvCell).join(","),
       ...picked.map(r => headers.map(h => csvCell(r[h])).join(","))
     ];
 
@@ -144,20 +241,31 @@
     const win = window.open("", "_blank");
     if (!win) return toast("Allow pop-ups to print or save as PDF.");
 
+    const contrib = getContributorInfo();
+
     win.document.write(`
       <html>
         <head>
           <title>${esc(COMPANY_INFO.companyName)} — ${esc(COMPANY_INFO.softwareName)} Proof of Work</title>
           <style>
-            body { font-family: system-ui, -apple-system, sans-serif; padding: 24px; color: #202124; }
-            .org-header { border-bottom: 2px solid #188038; padding-bottom: 12px; margin-bottom: 18px; }
-            .org-header h1 { margin: 0 0 4px; font-size: 20px; color: #188038; }
-            .org-header .sub { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: #3c4043; }
-            .org-meta { font-size: 12px; line-height: 1.5; color: #5f6368; }
-            h2 { font-size: 15px; margin: 14px 0 8px; }
-            table { width: 100%; border-collapse: collapse; }
-            th, td { border: 1px solid #dadce0; padding: 8px; font-size: 12px; text-align: left; }
+            body { font-family: system-ui, -apple-system, sans-serif; padding: 20px; color: #202124; }
+            .org-header { border-bottom: 2px solid #188038; padding-bottom: 10px; margin-bottom: 12px; }
+            .org-header h1 { margin: 0 0 2px; font-size: 20px; color: #188038; }
+            .org-header .sub { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: #3c4043; }
+            .org-meta { font-size: 11px; line-height: 1.45; color: #5f6368; }
+            .contrib-box { background: #f1f8f4; border: 1px solid #ceead6; border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; font-size: 12px; line-height: 1.5; }
+            .contrib-box strong { color: #13652c; }
+            h2 { font-size: 14px; margin: 10px 0 8px; }
+            table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+            th, td { border: 1px solid #dadce0; padding: 6px; font-size: 11px; text-align: left; vertical-align: top; word-wrap: break-word; }
             th { background: #f1f8f4; }
+            .pdf-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 4px; border: 1px solid #dadce0; display: block; }
+            .muted { color: #5f6368; font-size: 10px; }
+            .badge-clean { color: #188038; font-weight: 600; }
+            .badge-unclean { color: #d93025; font-weight: 600; }
+            @media print {
+              @page { size: landscape; margin: 12mm; }
+            }
           </style>
         </head>
         <body>
@@ -170,21 +278,42 @@
               <div><b>Email:</b> ${esc(COMPANY_INFO.email)} &nbsp;|&nbsp; <b>Mobile:</b> ${esc(COMPANY_INFO.mobile)}</div>
             </div>
           </div>
+
+          <div class="contrib-box">
+            <div><strong>Contributor:</strong> ${esc(contrib.name)} (${esc(contrib.handle)}) &nbsp;|&nbsp; <strong>Role:</strong> ${esc(contrib.orgCategory ? `${contrib.role} · ${contrib.orgCategory}` : contrib.role)}</div>
+            <div><strong>Email:</strong> ${esc(contrib.email)} &nbsp;|&nbsp; <strong>Status:</strong> ${esc(contrib.verified)} &nbsp;|&nbsp; <strong>Report Generated:</strong> ${esc(new Date().toLocaleString())}</div>
+          </div>
+
           <h2>Proof of Work Contributions (${picked.length} Records)</h2>
           <table>
             <thead>
-              <tr><th>Location</th><th>Coordinates</th><th>Handle</th><th>Stage</th><th>Pin Link</th></tr>
+              <tr>
+                <th style="width:72px">Photo</th>
+                <th style="width:28%">Location & Full Address</th>
+                <th style="width:14%">Stage & Days</th>
+                <th style="width:16%">Timestamp</th>
+                <th style="width:12%">Handle</th>
+                <th style="width:16%">Pin Link</th>
+              </tr>
             </thead>
             <tbody>
               ${picked
                 .map(
                   r => `
                 <tr>
-                  <td>${esc(r.locationName)}</td>
-                  <td>${esc(r.lat)}, ${esc(r.lng)}</td>
+                  <td>${r.thumb ? `<img class="pdf-thumb" src="${esc(r.thumb)}" alt="" />` : "—"}</td>
+                  <td>
+                    <b>${esc(r.locationName)}</b><br />
+                    <span class="muted">${esc(r.fullAddress)}</span><br />
+                    <span class="muted">GPS: ${esc(r.lat)}, ${esc(r.lng)}</span>
+                  </td>
+                  <td>
+                    <b>${esc(r.stage)}</b><br />
+                    <span class="${r.condition === "cleaned" ? "badge-clean" : "badge-unclean"}">${esc(r.daysStatus)}</span>
+                  </td>
+                  <td>${esc(r.time)}</td>
                   <td>${esc(r.handle)}</td>
-                  <td>${esc(r.stage)}</td>
-                  <td>${esc(r.pinLink)}</td>
+                  <td><a href="${esc(r.pinLink)}">${esc(r.pinLink)}</a></td>
                 </tr>
               `
                 )
@@ -316,7 +445,9 @@
           <tr>
             <th><input type="checkbox" id="contribSelectAll" title="Select all rows" ${rows.length <= 3 ? "checked" : ""} /></th>
             <th>Photo</th>
-            <th>Location</th>
+            <th>Location & Address</th>
+            <th>Timestamp</th>
+            <th>Days Status</th>
             <th>Handle</th>
             <th>Pin</th>
           </tr>
@@ -330,8 +461,11 @@
               <td>${r.thumb ? `<img class="contrib-thumb" src="${esc(r.thumb)}" alt="" />` : "—"}</td>
               <td>
                 <b>${esc(r.locationName)}</b><br />
+                <span class="sheet-hint">${esc(r.fullAddress)}</span><br />
                 <span class="sheet-hint">${esc(r.stage)} · ${esc(r.lat)}, ${esc(r.lng)}</span>
               </td>
+              <td><span class="sheet-hint">${esc(r.time)}</span></td>
+              <td><span style="font-size:11px;font-weight:600;color:${r.condition === "cleaned" ? "#188038" : "#d93025"}">${esc(r.daysStatus)}</span></td>
               <td>${esc(r.handle)}</td>
               <td><a href="${esc(r.pinLink)}" target="_blank" rel="noopener">Open</a></td>
             </tr>
