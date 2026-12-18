@@ -46,6 +46,53 @@
     return `<span class="contributor-category">${esc(contributorCategory(userId))}</span>`;
   }
 
+  function eventTimestamp(item) {
+    if (item?.created && Number.isFinite(Number(item.created))) return Number(item.created);
+    if (item?.time) {
+      const parsed = Date.parse(item.time);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return 0;
+  }
+
+  // State 0 ("reported"): initial pin creation.
+  // cleanedCount increments only on transition: reported -> cleaned (status update or completed After photo).
+  // repollutedCount increments only on transition: cleaned -> reported (status update saying not cleaned).
+  CM.siteCycleCounts = function siteCycleCounts(site) {
+    let state = "reported"; // State 0
+    let cleanedCount = 0;
+    let repollutedCount = 0;
+
+    const events = (site?.history || [])
+      .slice()
+      .sort((a, b) => eventTimestamp(a) - eventTimestamp(b));
+
+    events.forEach(h => {
+      let nextState = null;
+
+      if (h.type === "cleanup") {
+        const hasAfterPhoto = Boolean(h.stageItems?.after?.photo || h.stages?.after);
+        if (hasAfterPhoto || h.condition === "cleaned") {
+          nextState = "cleaned";
+        }
+      } else {
+        nextState = h.condition === "cleaned" ? "cleaned" : "reported";
+      }
+
+      if (!nextState) return;
+
+      if (state === "reported" && nextState === "cleaned") {
+        cleanedCount += 1;
+        state = "cleaned";
+      } else if (state === "cleaned" && nextState === "reported") {
+        repollutedCount += 1;
+        state = "reported";
+      }
+    });
+
+    return { cleanedCount, repollutedCount };
+  };
+
   function haversineMeters(lat1, lon1, lat2, lon2) {
     const rad = value => value * Math.PI / 180;
     const dLat = rad(lat2 - lat1);
@@ -285,7 +332,6 @@
     button.disabled = true;
     button.textContent = "Checking GPS…";
     try {
-      // Check again immediately before upload; the earlier check only unlocked the camera field.
       const gps = await getFreshGps(site);
       const compressed = await CM.imageData(file, 1200, 0.68);
       const actor = activeActorMeta();
@@ -342,8 +388,6 @@
       }
       CM.openSiteDetail(refreshedSite.id);
       if (stageKey === "after") {
-        // Completed session stays in the timeline. A new cleanup session starts
-        // only when a contributor explicitly opens the cleanup workflow again.
         activeCleanupSiteId = null;
         activeCleanupSessionId = null;
         return;
@@ -371,10 +415,17 @@
     }
     if ($("detailTitle")) $("detailTitle").textContent = site.name;
 
+    const { cleanedCount, repollutedCount } = CM.siteCycleCounts(site);
+
     const body = $("siteDetailsBody");
     if (body) {
       body.innerHTML = `
-        <div style="margin-bottom:8px">${CM.daysStatusBadge(site)} · <span class="sheet-hint">${esc(CM.LABELS[site.category] || site.category)}</span></div>
+        <div style="margin-bottom:8px;display:flex;flex-wrap:wrap;align-items:center;gap:6px">
+          ${CM.daysStatusBadge(site)}
+          <span class="sheet-hint">· Cleaned: <b>${cleanedCount}</b> ${cleanedCount === 1 ? "time" : "times"}</span>
+          <span class="sheet-hint">· Repolluted: <b>${repollutedCount}</b> ${repollutedCount === 1 ? "time" : "times"}</span>
+          <span class="sheet-hint">· ${esc(CM.LABELS[site.category] || site.category)}</span>
+        </div>
         ${site.photo ? `<img class="history-photo" src="${esc(site.photo)}" alt="Initial site photo" />` : ""}
         <div style="margin-top:8px;font-size:13px">
           ${site.landmark ? `<p style="margin:4px 0"><b>Landmark:</b> ${esc(site.landmark)}</p>` : ""}
@@ -483,7 +534,6 @@
     $("updateWrap")?.classList.add("hidden");
   });
 
-  // The update camera field stays disabled until a fresh GPS check passes.
   $("updateCheckGpsBtn")?.addEventListener("click", async () => {
     const site = STATE.sites.find(item => item.id === activeUpdateSiteId);
     if (!site) return toast("Open a site pin before checking GPS.");
@@ -524,7 +574,6 @@
     if (!localGpsChecks.update) return toast("First tap Check GPS and unlock camera at the site.");
     if (!file) return toast("Please capture a photo.");
     try {
-      // Re-check GPS immediately before upload; the unlock check alone is not enough.
       const gps = await getFreshGps(site);
       const condition = $("updateCondition").value;
       const compressed = await CM.imageData(file, 1200, 0.68);
