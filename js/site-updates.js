@@ -17,6 +17,65 @@
   const MAX_DISTANCE_M = 50;
   const MAX_ACCURACY_M = 50;
 
+  // Stamps "CleanMaps" and the formatted date & time onto a compressed image data URL.
+  function watermarkPhoto(dataUrl, timestamp = Date.now()) {
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onload = () => {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return resolve(dataUrl);
+
+        ctx.drawImage(img, 0, 0, w, h);
+
+        const pad = Math.max(12, Math.round(w * 0.025));
+        const fontSize = Math.max(16, Math.round(w * 0.032));
+        const subFontSize = Math.max(12, Math.round(fontSize * 0.72));
+        const dateText = timeStr(timestamp);
+        const brandText = "CleanMaps";
+
+        ctx.textAlign = "right";
+        ctx.textBaseline = "bottom";
+
+        ctx.font = `700 ${fontSize}px system-ui, -apple-system, sans-serif`;
+        const brandWidth = ctx.measureText(brandText).width;
+        ctx.font = `500 ${subFontSize}px system-ui, -apple-system, sans-serif`;
+        const dateWidth = ctx.measureText(dateText).width;
+
+        const boxW = Math.max(brandWidth, dateWidth) + pad * 1.4;
+        const boxH = fontSize + subFontSize + pad * 0.9;
+        const boxX = w - boxW - pad * 0.6;
+        const boxY = h - boxH - pad * 0.6;
+
+        ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+        if (ctx.roundRect) {
+          ctx.beginPath();
+          ctx.roundRect(boxX, boxY, boxW, boxH, 8);
+          ctx.fill();
+        } else {
+          ctx.fillRect(boxX, boxY, boxW, boxH);
+        }
+
+        const textX = w - pad * 1.3;
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `700 ${fontSize}px system-ui, -apple-system, sans-serif`;
+        ctx.fillText(brandText, textX, h - pad - subFontSize - 2);
+
+        ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+        ctx.font = `500 ${subFontSize}px system-ui, -apple-system, sans-serif`;
+        ctx.fillText(dateText, textX, h - pad);
+
+        resolve(canvas.toDataURL("image/jpeg", 0.78));
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  }
+
   function activeActorMeta() {
     if (STATE.currentUser) {
       const prof = STATE.profilesMap[STATE.currentUser.id] || {};
@@ -363,7 +422,8 @@
           return;
         }
         try {
-          const data = await CM.imageData(file, 1200, 0.68);
+          const raw = await CM.imageData(file, 1200, 0.72);
+          const data = await watermarkPhoto(raw, Date.now());
           if (preview) preview.innerHTML = `<img class="cleanup-stage-preview" src="${data}" alt="${stageKey} photo preview">`;
           saveButton?.classList.remove("hidden");
           if (saveButton) saveButton.disabled = false;
@@ -395,13 +455,14 @@
     button.textContent = "Checking GPS…";
     try {
       const gps = await getFreshGps(site);
-      const compressed = await CM.imageData(file, 1200, 0.68);
-      const actor = activeActorMeta();
       const nowTs = Date.now();
-      let photoUrl = compressed;
+      const rawCompressed = await CM.imageData(file, 1200, 0.72);
+      const watermarked = await watermarkPhoto(rawCompressed, nowTs);
+      const actor = activeActorMeta();
+      let photoUrl = watermarked;
 
       if (STATE.supabaseClient) {
-        photoUrl = await CM.uploadPhotoToSupabase(compressed, STATE.currentUser.id);
+        photoUrl = await CM.uploadPhotoToSupabase(watermarked, STATE.currentUser.id);
         const { error } = await STATE.supabaseClient.rpc("submit_cleanup_stage", {
           p_session_id: activeCleanupSessionId,
           p_stage: stageKey,
@@ -639,7 +700,8 @@
     if ($("updatePreview")) $("updatePreview").innerHTML = "";
     if (!file) return;
     try {
-      const url = await CM.imageData(file, 1200, 0.68);
+      const raw = await CM.imageData(file, 1200, 0.72);
+      const url = await watermarkPhoto(raw, Date.now());
       $("updatePreview").innerHTML = `<img src="${url}" alt="Status update preview" />`;
     } catch (err) { toast(err.message); }
   });
@@ -669,12 +731,13 @@
       if (condition === "overflowing" && site.category !== "dustbin") {
         condition = "reported";
       }
-      const compressed = await CM.imageData(file, 1200, 0.68);
-      const actor = activeActorMeta();
       const nowTs = Date.now();
+      const rawCompressed = await CM.imageData(file, 1200, 0.72);
+      const watermarked = await watermarkPhoto(rawCompressed, nowTs);
+      const actor = activeActorMeta();
 
       if (STATE.supabaseClient) {
-        const photoUrl = await CM.uploadPhotoToSupabase(compressed, STATE.currentUser.id);
+        const photoUrl = await CM.uploadPhotoToSupabase(watermarked, STATE.currentUser.id);
         const { error: updErr } = await STATE.supabaseClient.rpc("submit_site_condition_update", {
           p_site_id: site.id,
           p_condition: condition,
@@ -697,7 +760,7 @@
           type: "condition",
           title: "Site condition update",
           condition,
-          photo: compressed,
+          photo: watermarked,
           by: actor.name,
           byHandle: actor.handle,
           byId: actor.id,
