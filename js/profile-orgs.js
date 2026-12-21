@@ -21,6 +21,10 @@
     return role;
   }
 
+  function isIndividualRole(role) {
+    return normalizeRole(role) === "individual";
+  }
+
   function sanitizeUrl(raw) {
     const val = String(raw || "").trim();
     if (!val) return "";
@@ -196,7 +200,6 @@
       return toast("Enter your organisation @handle first.");
     }
 
-    // Make sure the parent container is visible on mobile
     $("entityDetailsBox")?.classList.remove("hidden");
     $("orgWorkersWrap")?.classList.remove("hidden");
 
@@ -285,8 +288,6 @@
     }
   });
 
-  }
-
   function toggleRoleSections() {
     const role = normalizeRole($("profRole")?.value || "individual");
     const isOrg = role === "organization";
@@ -330,10 +331,6 @@
       $("orgSuffixDisplay").textContent = cleanHandle($("profHandle")?.value) || "org";
     }
     if (typeof CM.syncCategoryPermissions === "function") CM.syncCategoryPermissions();
-  }
-
-  function isIndividualRole(role) {
-    return normalizeRole(role) === "individual";
   }
 
   CM.syncProfileAuthUI = async function syncProfileAuthUI() {
@@ -530,6 +527,35 @@
     } catch (err) {
       toast(err.message || "Could not submit verification.");
     }
+  });
+
+  $("verifyWorkerBtn")?.addEventListener("click", async () => {
+    if (!STATE.currentUser) return;
+    const fullSub = cleanHandle($("wkFullHandle")?.value);
+    const wEmail = $("wkEmail")?.value.trim().toLowerCase();
+    const wPass = $("wkPassword")?.value;
+    if (!fullSub || !wEmail || !wPass) {
+      return toast("Enter sub-handle, email, and password.");
+    }
+
+    if (STATE.supabaseClient) {
+      const { data, error } = await STATE.supabaseClient.rpc("verify_and_link_worker", {
+        p_full_sub_handle: fullSub,
+        p_plain_password: wPass,
+        p_entered_email: wEmail
+      });
+      if (error || !data?.verified) {
+        return toast(error?.message || data?.error || "Worker verification failed.");
+      }
+      await CM.loadSitesFromSupabase();
+    }
+
+    if ($("profHandle")) {
+      $("profHandle").value = fullSub;
+      $("profHandle").disabled = true;
+    }
+    if ($("profRole")) $("profRole").disabled = true;
+    toast(`Verified worker @${fullSub}`);
   });
 
   $("profileForm")?.addEventListener("submit", async e => {
