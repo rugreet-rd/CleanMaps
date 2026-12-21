@@ -30,20 +30,70 @@
     return { id: null, name: "Community contributor", handle: "" };
   }
 
-  function contributorCategory(userId) {
-    const profile = userId ? STATE.profilesMap[userId] : null;
-    if (!profile) return "Individual";
-    if (profile.role === "organization") return profile.orgCategory || "Organisation";
-    if (profile.role === "worker") {
-      const parent = profile.parentOrgId ? STATE.profilesMap[profile.parentOrgId] : null;
-      const parentType = parent?.orgCategory || "Organisation";
-      return `${parentType} · Worker`;
+  function canCurrentActorUpload() {
+    if (!STATE.supabaseClient) return true;
+    if (!STATE.currentUser) return false;
+    if (typeof CM.canUserContribute === "function") {
+      return Boolean(CM.canUserContribute(STATE.currentUser.id));
     }
-    return "Individual";
+    return true;
+  }
+
+  // Verified badge label only (never shown for Individual accounts).
+  function contributorCategory(userId) {
+    if (typeof CM.getProfileBadgeLabel === "function") {
+      return CM.getProfileBadgeLabel(userId) || "";
+    }
+    const profile = userId ? STATE.profilesMap[userId] : null;
+    if (!profile) return "";
+    const role = profile.role === "citizen" ? "individual" : profile.role;
+    if (!role || role === "individual") return "";
+    if (role === "worker") {
+      const parent = profile.parentOrgId ? STATE.profilesMap[profile.parentOrgId] : null;
+      if (!parent || !parent.verified) return "";
+      return parent.orgCategory || "";
+    }
+    if (!profile.verified) return "";
+    return profile.orgCategory || "";
   }
 
   function contributorCategoryMarkup(userId) {
-    return `<span class="contributor-category">${esc(contributorCategory(userId))}</span>`;
+    const badge = contributorCategory(userId);
+    if (!badge) return "";
+    return `<span class="contributor-category">✓ ${esc(badge)}</span>`;
+  }
+
+  function socialLinksMarkup(userId) {
+    if (typeof CM.socialLinksMarkup === "function") {
+      return CM.socialLinksMarkup(userId) || "";
+    }
+    return "";
+  }
+
+  function syncUpdateConditionOptions(site) {
+    const select = $("updateCondition");
+    if (!select) return;
+
+    const isDustbin = site?.category === "dustbin";
+    let overflowOpt = select.querySelector('option[value="overflowing"]');
+
+    if (isDustbin) {
+      if (!overflowOpt) {
+        overflowOpt = document.createElement("option");
+        overflowOpt.value = "overflowing";
+        overflowOpt.textContent = "Overflowing (Public dustbin)";
+        select.appendChild(overflowOpt);
+      }
+    } else if (overflowOpt) {
+      if (select.value === "overflowing") select.value = "reported";
+      overflowOpt.remove();
+    }
+  }
+
+  function conditionLabel(condition) {
+    if (condition === "cleaned") return "Cleaned";
+    if (condition === "overflowing") return "Overflowing";
+    return "Not Cleaned";
   }
 
   function eventTimestamp(item) {
@@ -57,9 +107,9 @@
 
   // State 0 ("reported"): initial pin creation.
   // cleanedCount increments only on transition: reported -> cleaned (status update or completed After photo).
-  // repollutedCount increments only on transition: cleaned -> reported (status update saying not cleaned).
+  // repollutedCount increments only on transition: cleaned -> reported or overflowing.
   CM.siteCycleCounts = function siteCycleCounts(site) {
-    let state = "reported"; // State 0
+    let state = "reported";
     let cleanedCount = 0;
     let repollutedCount = 0;
 
@@ -137,7 +187,9 @@
     const when = stage.time || (stage.created ? timeStr(stage.created) : "Date unavailable");
     const who = stage.by || "Community contributor";
     const handle = stage.byHandle ? ` (${esc(stage.byHandle)})` : "";
-    return `<div class="cleanup-stage-meta"><b>${esc(when)}</b><br>Uploaded by ${esc(who)}${handle}<br>${contributorCategoryMarkup(stage.byId)}</div>`;
+    const badge = contributorCategoryMarkup(stage.byId);
+    const links = socialLinksMarkup(stage.byId);
+    return `<div class="cleanup-stage-meta"><b>${esc(when)}</b><br>Uploaded by ${esc(who)}${handle}${badge ? `<br>${badge}` : ""}${links}</div>`;
   }
 
   function renderCleanupTimeline(h) {
@@ -155,10 +207,14 @@
     const metadata = STAGES.map(stage => {
       const item = stageMap[stage.key];
       if (!item && legacy?.[stage.key]) {
-        return `<div class="cleanup-stage-meta"><b>${stage.label}</b><br>${esc(h.time || "Date unavailable")}<br>Uploaded by ${CM.authorMarkup(h.byId, h.by, h.byHandle)}<br>${contributorCategoryMarkup(h.byId)}</div>`;
+        const badge = contributorCategoryMarkup(h.byId);
+        const links = socialLinksMarkup(h.byId);
+        return `<div class="cleanup-stage-meta"><b>${stage.label}</b><br>${esc(h.time || "Date unavailable")}<br>Uploaded by ${CM.authorMarkup(h.byId, h.by, h.byHandle)}${badge ? `<br>${badge}` : ""}${links}</div>`;
       }
       if (!item) return `<div class="cleanup-stage-meta"><b>${stage.label}</b><br><span class="sheet-hint">Awaiting photo</span></div>`;
-      return `<div class="cleanup-stage-meta"><b>${stage.label}</b><br>${esc(item.time || "Date unavailable")}<br>Uploaded by ${CM.authorMarkup(item.byId, item.by, item.byHandle)}<br>${contributorCategoryMarkup(item.byId)}</div>`;
+      const badge = contributorCategoryMarkup(item.byId);
+      const links = socialLinksMarkup(item.byId);
+      return `<div class="cleanup-stage-meta"><b>${stage.label}</b><br>${esc(item.time || "Date unavailable")}<br>Uploaded by ${CM.authorMarkup(item.byId, item.by, item.byHandle)}${badge ? `<br>${badge}` : ""}${links}</div>`;
     }).join("");
 
     const completed = STAGES.every(stage => Boolean(stageMap[stage.key] || legacy?.[stage.key]));
@@ -187,16 +243,17 @@
         </div>`;
       }
 
-      const statusText = h.condition === "cleaned"
-        ? "Status update: Cleaned"
-        : "Status update: Not cleaned";
+      const statusText = `Status update: ${conditionLabel(h.condition)}`;
       const mediaHtml = h.photo
         ? `<img class="history-photo" src="${esc(h.photo)}" alt="Site update photo" />`
         : "";
+      const badge = contributorCategoryMarkup(h.byId);
+      const links = socialLinksMarkup(h.byId);
       return `<div class="history-item">
         <strong style="font-size:13px">${esc(h.title || "Site condition update")}</strong>
-        <p class="sheet-hint" style="margin:3px 0">${esc(statusText)} · ${CM.authorMarkup(h.byId, h.by, h.byHandle)} · ${contributorCategoryMarkup(h.byId)} · ${esc(h.time || "")}</p>
+        <p class="sheet-hint" style="margin:3px 0">${esc(statusText)} · ${CM.authorMarkup(h.byId, h.by, h.byHandle)}${badge ? ` · ${badge}` : ""} · ${esc(h.time || "")}</p>
         ${mediaHtml}
+        ${links}
       </div>`;
     }).join("");
   }
@@ -231,11 +288,12 @@
     const items = getStageItems(site);
     const nextStage = STAGES.find(stage => !items[stage.key]);
     const isSignedIn = !STATE.supabaseClient || Boolean(STATE.currentUser);
+    const isVerified = canCurrentActorUpload();
 
     wrap.innerHTML = `
       <div class="cleanup-form-inner">
         <h3>Cleanup progress photos</h3>
-        <p class="sheet-hint">Each stage is saved separately. Any signed-in contributor can submit the next missing stage. Your GPS must be within ${MAX_DISTANCE_M} m of this pin, with accuracy of ${MAX_ACCURACY_M} m or better.</p>
+        <p class="sheet-hint">Each stage is saved separately. Any verified contributor can submit the next missing stage. Your GPS must be within ${MAX_DISTANCE_M} m of this pin, with accuracy of ${MAX_ACCURACY_M} m or better.</p>
         <div class="cleanup-stage-list">
           ${STAGES.map(stage => {
             const item = items[stage.key];
@@ -246,7 +304,7 @@
                 ${formatStageMeta(item)}
               </section>`;
             }
-            const enabled = Boolean(nextStage && nextStage.key === stage.key && isSignedIn);
+            const enabled = Boolean(nextStage && nextStage.key === stage.key && isSignedIn && isVerified);
             return `<section class="cleanup-stage-card ${enabled ? "is-next" : "is-locked"}" data-stage="${stage.key}">
               <div><b>${stage.label}</b><span class="cleanup-stage-state">${enabled ? "Next photo required" : "Waiting for previous stage"}</span></div>
               <p class="sheet-hint">${stage.description}</p>
@@ -257,7 +315,7 @@
                 </label>
                 <div class="cleanup-preview" id="cleanupPreview-${stage.key}"></div>
                 <button type="button" class="btn primary cleanup-save-stage hidden" data-stage="${stage.key}" id="saveStage-${stage.key}" disabled>Save ${stage.label} photo</button>
-              ` : `<p class="sheet-hint">This stage becomes available after the previous photo has been saved.</p>`}
+              ` : `<p class="sheet-hint">${!isVerified && isSignedIn ? "Verification pending: verified status required." : "This stage becomes available after the previous photo has been saved."}</p>`}
             </section>`;
           }).join("")}
         </div>
@@ -328,6 +386,10 @@
       CM.openSheet("profileSheet");
       return toast("Sign in under Your Profile to upload cleanup photos.");
     }
+    if (!canCurrentActorUpload()) {
+      CM.openSheet("profileSheet");
+      return toast("Verification pending: verified status is required to upload cleanup photos.");
+    }
 
     button.disabled = true;
     button.textContent = "Checking GPS…";
@@ -340,7 +402,7 @@
 
       if (STATE.supabaseClient) {
         photoUrl = await CM.uploadPhotoToSupabase(compressed, STATE.currentUser.id);
-        const { data, error } = await STATE.supabaseClient.rpc("submit_cleanup_stage", {
+        const { error } = await STATE.supabaseClient.rpc("submit_cleanup_stage", {
           p_session_id: activeCleanupSessionId,
           p_stage: stageKey,
           p_photo_path: photoUrl,
@@ -427,6 +489,7 @@
           <span class="sheet-hint">· ${esc(CM.LABELS[site.category] || site.category)}</span>
         </div>
         ${site.photo ? `<img class="history-photo" src="${esc(site.photo)}" alt="Initial site photo" />` : ""}
+        ${socialLinksMarkup(site.byId)}
         <div style="margin-top:8px;font-size:13px">
           ${site.landmark ? `<p style="margin:4px 0"><b>Landmark:</b> ${esc(site.landmark)}</p>` : ""}
           ${site.area ? `<p style="margin:4px 0"><b>Area / PIN:</b> ${esc(site.area)}</p>` : ""}
@@ -444,15 +507,28 @@
       `;
 
       $("openUpdateFormBtn").onclick = () => {
+        if (STATE.supabaseClient && !STATE.currentUser) {
+          CM.openSheet("profileSheet");
+          return toast("Sign in under Your Profile to post updates.");
+        }
+        if (!canCurrentActorUpload()) {
+          CM.openSheet("profileSheet");
+          return toast("Verification pending: verified status is required to update site status.");
+        }
         activeUpdateSiteId = site.id;
         localGpsChecks = {};
         if ($("updatePhoto")) { $("updatePhoto").value = ""; $("updatePhoto").disabled = true; }
         if ($("updateCameraLabel")) $("updateCameraLabel").classList.add("hidden");
-        if ($("updateCheckGpsBtn")) { $("updateCheckGpsBtn").disabled = false; $("updateCheckGpsBtn").textContent = "Check GPS and unlock camera"; $("updateCheckGpsBtn").classList.remove("success"); }
+        if ($("updateCheckGpsBtn")) {
+          $("updateCheckGpsBtn").disabled = false;
+          $("updateCheckGpsBtn").textContent = "Check GPS and unlock camera";
+          $("updateCheckGpsBtn").classList.remove("success");
+        }
         activeCleanupSiteId = null;
         activeCleanupSessionId = null;
         $("cleanupWrap")?.classList.add("hidden");
         $("updateForm")?.reset();
+        syncUpdateConditionOptions(site);
         if ($("updatePreview")) $("updatePreview").innerHTML = "";
         $("updateWrap")?.classList.remove("hidden");
         $("updateWrap")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -462,6 +538,10 @@
         if (STATE.supabaseClient && !STATE.currentUser) {
           CM.openSheet("profileSheet");
           return toast("Sign in under Your Profile to contribute cleanup photos.");
+        }
+        if (!canCurrentActorUpload()) {
+          CM.openSheet("profileSheet");
+          return toast("Verification pending: verified status is required to upload cleanup photos.");
         }
         activeCleanupSiteId = site.id;
         activeUpdateSiteId = null;
@@ -481,7 +561,6 @@
               .eq("cleanup_session_id", activeCleanupSessionId)
               .order("created_at", { ascending: true });
             if (error) throw error;
-            const sessionEntry = (site.history || []).find(item => item.sessionId === activeCleanupSessionId);
             const stageItems = {};
             (data || []).forEach(row => {
               const prof = row.submitted_by ? STATE.profilesMap[row.submitted_by] : null;
@@ -495,7 +574,7 @@
               };
             });
             site.history = site.history || [];
-            let entry = sessionEntry || site.history.find(item => item.type === "cleanup" && item.sessionId === activeCleanupSessionId);
+            let entry = site.history.find(item => item.type === "cleanup" && item.sessionId === activeCleanupSessionId);
             if (!entry) {
               entry = { id: activeCleanupSessionId, sessionId: activeCleanupSessionId, type: "cleanup", title: "Cleanup activity", stageItems, created: Date.now() };
               site.history.push(entry);
@@ -570,20 +649,31 @@
     if (!activeUpdateSiteId) return;
     const site = STATE.sites.find(s => s.id === activeUpdateSiteId);
     if (!site) return;
+
+    if (STATE.supabaseClient && !STATE.currentUser) {
+      CM.openSheet("profileSheet");
+      return toast("Sign in under Your Profile to post updates.");
+    }
+    if (!canCurrentActorUpload()) {
+      CM.openSheet("profileSheet");
+      return toast("Verification pending: verified status is required to post updates.");
+    }
+
     const file = $("updatePhoto").files[0];
     if (!localGpsChecks.update) return toast("First tap Check GPS and unlock camera at the site.");
     if (!file) return toast("Please capture a photo.");
+
     try {
       const gps = await getFreshGps(site);
-      const condition = $("updateCondition").value;
+      let condition = $("updateCondition").value;
+      if (condition === "overflowing" && site.category !== "dustbin") {
+        condition = "reported";
+      }
       const compressed = await CM.imageData(file, 1200, 0.68);
       const actor = activeActorMeta();
       const nowTs = Date.now();
+
       if (STATE.supabaseClient) {
-        if (!STATE.currentUser) {
-          CM.openSheet("profileSheet");
-          return toast("Sign in under Your Profile to post updates.");
-        }
         const photoUrl = await CM.uploadPhotoToSupabase(compressed, STATE.currentUser.id);
         const { error: updErr } = await STATE.supabaseClient.rpc("submit_site_condition_update", {
           p_site_id: site.id,
@@ -594,6 +684,7 @@
           p_device_accuracy_m: gps.accuracy
         });
         if (updErr) throw updErr;
+
         const siteId = site.id;
         $("updateWrap")?.classList.add("hidden");
         await CM.loadSitesFromSupabase();
@@ -602,18 +693,28 @@
       } else {
         site.history = site.history || [];
         site.history.push({
-          id: uid("UP-"), type: "condition", title: "Site condition update", condition,
-          photo: compressed, by: actor.name, byHandle: actor.handle, byId: actor.id,
-          time: timeStr(nowTs), created: nowTs
+          id: uid("UP-"),
+          type: "condition",
+          title: "Site condition update",
+          condition,
+          photo: compressed,
+          by: actor.name,
+          byHandle: actor.handle,
+          byId: actor.id,
+          time: timeStr(nowTs),
+          created: nowTs
         });
-        site.status = condition;
+        site.status = condition === "cleaned" ? "cleaned" : "reported";
         saveJson(CONFIG.SITES_KEY, STATE.sites);
+
         $("updateWrap")?.classList.add("hidden");
         CM.renderMapPins();
         if (typeof CM.renderContributionsTable === "function") CM.renderContributionsTable();
         CM.openSiteDetail(site.id);
         toast("Site status update saved.");
       }
-    } catch (err) { toast(err.message || "Could not publish status update."); }
+    } catch (err) {
+      toast(err.message || "Could not publish status update.");
+    }
   });
 })();
