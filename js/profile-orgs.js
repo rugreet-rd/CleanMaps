@@ -332,6 +332,36 @@
     }
     if (typeof CM.syncCategoryPermissions === "function") CM.syncCategoryPermissions();
   }
+let profileSessionPromise = null;
+
+async function ensureProfileSession() {
+  if (STATE.currentUser) return STATE.currentUser;
+  if (!STATE.supabaseClient?.auth) return null;
+
+  if (!profileSessionPromise) {
+    profileSessionPromise = STATE.supabaseClient.auth.getSession()
+      .then(({ data, error }) => {
+        if (error) throw error;
+
+        const restoredUser = data?.session?.user || null;
+
+        if (!STATE.currentUser && restoredUser) {
+          STATE.currentUser = restoredUser;
+        }
+
+        return STATE.currentUser || restoredUser;
+      })
+      .catch(error => {
+        console.warn("Profile session restoration failed:", error);
+        return STATE.currentUser || null;
+      })
+      .finally(() => {
+        profileSessionPromise = null;
+      });
+  }
+
+  return profileSessionPromise;
+}
 
   CM.syncProfileAuthUI = async function syncProfileAuthUI() {
     const loginBtn = $("loginBtn");
@@ -351,10 +381,49 @@
     }
   };
 
-  CM.prepareProfileSheet = async function prepareProfileSheet() {
-    if (!STATE.currentUser) return;
-    await loadCurrentUserProfile();
-    await fetchOrgWorkers();
+CM.prepareProfileSheet = async function prepareProfileSheet() {
+  await ensureProfileSession();
+
+  const formEl = $("profileForm");
+  const loginBtn = $("loginBtn");
+  const infoEl = $("authAccountInfo");
+
+  if (!STATE.currentUser) {
+    formEl?.classList.add("hidden");
+
+    if (loginBtn) {
+      loginBtn.textContent = "Sign in with Google";
+    }
+
+    if (infoEl) {
+      infoEl.textContent =
+        "Sign in with Google to publish pins, post cleanup updates, and claim your @handle.";
+    }
+
+    return;
+  }
+
+  // Make the profile form visible before loading its values.
+  formEl?.classList.remove("hidden");
+
+  if (loginBtn) loginBtn.textContent = "Sign out";
+
+  if (infoEl) {
+    infoEl.textContent =
+      `Signed in as ${STATE.currentUser.email || "Google user"}`;
+  }
+
+  const profileUserId = STATE.currentUser.id;
+
+  await loadCurrentUserProfile();
+
+  if (!STATE.currentUser ||
+      STATE.currentUser.id !== profileUserId) return;
+
+  await fetchOrgWorkers();
+
+  if (!STATE.currentUser ||
+      STATE.currentUser.id !== profileUserId) return;
 
     const prof = STATE.profilesMap[STATE.currentUser.id] || {
       displayName: STATE.currentUser.user_metadata?.full_name || "",
