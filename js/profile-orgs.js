@@ -187,6 +187,106 @@
     });
   }
 
+  function openAddWorkerRow() {
+    if (!STATE.currentUser) {
+      return toast("Sign in first to add workers.");
+    }
+    const orgHandle = cleanHandle($("profHandle")?.value);
+    if (!orgHandle) {
+      return toast("Enter your organisation @handle first.");
+    }
+
+    // Make sure the parent container is visible on mobile
+    $("entityDetailsBox")?.classList.remove("hidden");
+    $("orgWorkersWrap")?.classList.remove("hidden");
+
+    const box = $("workerListBox");
+    if (!box) return;
+
+    const row = document.createElement("div");
+    row.className = "worker-card";
+    row.innerHTML = `
+      <input type="text" class="wk-in-name" placeholder="Worker name (e.g. Santhosh)" />
+      <div class="subhandle-preview">@<input type="text" class="wk-in-prefix" placeholder="santhosh" /><span>.${esc(orgHandle)}</span></div>
+      <input type="email" class="wk-in-email" placeholder="Worker Google email" />
+      <input type="password" class="wk-in-pass" placeholder="Worker password" />
+      <div class="sheet-actions">
+        <button type="button" class="btn light wk-cancel-btn">Cancel</button>
+        <button type="button" class="btn primary wk-save-btn">Save Worker</button>
+      </div>
+    `;
+
+    row.querySelector(".wk-cancel-btn")?.addEventListener("click", () => row.remove());
+
+    row.querySelector(".wk-save-btn")?.addEventListener("click", async () => {
+      const wName = row.querySelector(".wk-in-name").value.trim();
+      const wPrefix = cleanHandle(row.querySelector(".wk-in-prefix").value);
+      const wEmail = row.querySelector(".wk-in-email").value.trim().toLowerCase();
+      const wPass = row.querySelector(".wk-in-pass").value;
+
+      if (!wName || !wPrefix || !wEmail || !wPass) {
+        return toast("Fill worker name, sub-handle, email, and password.");
+      }
+
+      if (STATE.supabaseClient) {
+        const role = normalizeRole($("profRole")?.value || "organization");
+        const category = role === "government"
+          ? ($("govCategory")?.value || "Municipal Corporation")
+          : ($("orgCategory")?.value || "Youth Group");
+
+        await STATE.supabaseClient.from("profiles").upsert({
+          user_id: STATE.currentUser.id,
+          email: STATE.currentUser.email,
+          display_name: $("profName")?.value.trim() || orgHandle,
+          handle: orgHandle,
+          account_role: role,
+          org_category: category,
+          org_details: $("orgDetails")?.value.trim() || ""
+        });
+
+        const { data, error } = await STATE.supabaseClient.rpc("upsert_org_worker", {
+          p_worker_id: null,
+          p_worker_name: wName,
+          p_worker_code: null,
+          p_sub_prefix: wPrefix,
+          p_worker_email: wEmail,
+          p_plain_password: wPass
+        });
+        if (error) return toast(error.message);
+        await fetchOrgWorkers();
+        toast(`Added @${data?.full_handle || `${wPrefix}.${orgHandle}`}`);
+      } else {
+        STATE.orgWorkersList.push({
+          id: `WK-${Date.now()}`,
+          orgUserId: STATE.currentUser.id,
+          orgHandle,
+          workerName: wName,
+          subPrefix: wPrefix,
+          fullSubHandle: `${wPrefix}.${orgHandle}`,
+          workerEmail: wEmail,
+          linkedUserId: null
+        });
+        saveJson(CONFIG.ORG_WORKERS_KEY, STATE.orgWorkersList);
+        toast(`Added @${wPrefix}.${orgHandle}`);
+      }
+
+      renderWorkerRows(orgHandle);
+    });
+
+    box.prepend(row);
+    row.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  // Delegated listener so touch works even if #addWorkerBtn is inside a toggled sheet
+  document.addEventListener("click", e => {
+    if (e.target.closest("#addWorkerBtn")) {
+      e.preventDefault();
+      openAddWorkerRow();
+    }
+  });
+
+  }
+
   function toggleRoleSections() {
     const role = normalizeRole($("profRole")?.value || "individual");
     const isOrg = role === "organization";
