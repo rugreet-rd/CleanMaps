@@ -62,19 +62,23 @@
       </button>
     </div>
 
-    <!-- 4. Fixed Bottom Navigation Bar -->
+    <!-- 4. Fixed Bottom Navigation Bar (Subscription on right side) -->
     <nav class="bottom-nav" aria-label="Primary navigation">
       <button type="button" class="nav-tab" data-open-sheet="aboutSheet">
         <span class="nav-icon">ℹ️</span>
-        <span>About CleanMaps</span>
+        <span>About</span>
       </button>
       <button type="button" class="nav-tab" data-open-sheet="contributionsSheet">
         <span class="nav-icon">📍</span>
-        <span>Your Contributions</span>
+        <span>Contributions</span>
       </button>
       <button type="button" class="nav-tab" data-open-sheet="profileSheet">
         <span class="nav-icon">👤</span>
-        <span>Your Profile</span>
+        <span>Profile</span>
+      </button>
+      <button type="button" class="nav-tab" data-open-sheet="subscriptionSheet">
+        <span class="nav-icon">🏅</span>
+        <span>Subscription</span>
       </button>
     </nav>
 
@@ -459,6 +463,107 @@
       </div>
     </section>
 
+    <!-- SHEET G: Subscription & Support Plans Sheet -->
+    <section
+      id="subscriptionSheet"
+      class="bottom-sheet hidden"
+      data-default-vh="76"
+      aria-label="Subscription and Support Plans"
+    >
+      <div class="sheet-drag-zone" data-drag-target="subscriptionSheet">
+        <div class="drag-pill"></div>
+        <div class="sheet-header">
+          <div>
+            <span class="sheet-eyebrow">FREE TRIAL ACTIVE · ALL FEATURES FREE</span>
+            <h2>Subscription &amp; Support</h2>
+          </div>
+          <button type="button" class="sheet-close" data-close-sheet="subscriptionSheet" aria-label="Close">✕</button>
+        </div>
+      </div>
+
+      <div class="sheet-body">
+        <div class="info-card sub-trial-banner">
+          <div class="sub-card-head">
+            <h3>Free Trial Active</h3>
+            <span class="sub-pill active">All Features Free</span>
+          </div>
+          <p>Until paid subscription plans are deployed after the free trial expires, every CleanMap feature is free for individuals, youth groups, NGOs, and government bodies.</p>
+          <p id="subAccountStatus" class="sheet-hint" style="margin:6px 0 0">Support Badge status: Not active</p>
+        </div>
+
+        <div class="sub-section">
+          <div class="sub-section-head">
+            <h3>Support Plans (Maintenance Fund)</h3>
+            <span class="sub-pill badge-only">Support Badge Only</span>
+          </div>
+          <p class="sheet-hint">Helps cover initial free-trial hosting and maintenance costs. Every supporter receives the <strong>Support Badge</strong> on their account — <strong>no special or extra features</strong> are unlocked.</p>
+
+          <div class="support-plans-grid">
+            <article class="support-plan-card">
+              <div class="plan-top">
+                <span class="plan-amount">₹200</span>
+                <span class="plan-tag">Supporter</span>
+              </div>
+              <p>Contributes toward database &amp; photo storage maintenance. Grants the Support Badge.</p>
+              <button type="button" class="btn primary full support-pay-btn" data-plan-id="support_200" data-amount="200">
+                Support ₹200
+              </button>
+            </article>
+
+            <article class="support-plan-card featured">
+              <div class="plan-top">
+                <span class="plan-amount">₹500</span>
+                <span class="plan-tag">Popular</span>
+              </div>
+              <p>Covers extended free-trial bandwidth &amp; map upkeep. Grants the Support Badge.</p>
+              <button type="button" class="btn primary full support-pay-btn" data-plan-id="support_500" data-amount="500">
+                Support ₹500
+              </button>
+            </article>
+
+            <article class="support-plan-card">
+              <div class="plan-top">
+                <span class="plan-amount">₹1000</span>
+                <span class="plan-tag">Patron</span>
+              </div>
+              <p>Stronger maintenance backing for rural &amp; municipal pilots. Grants the Support Badge.</p>
+              <button type="button" class="btn primary full support-pay-btn" data-plan-id="support_1000" data-amount="1000">
+                Support ₹1000
+              </button>
+            </article>
+          </div>
+        </div>
+
+        <div class="sub-section">
+          <div class="sub-section-head">
+            <h3>Subscription Plans</h3>
+            <span class="sub-pill soon">Coming Soon</span>
+          </div>
+          <p class="sheet-hint">Organizational &amp; tier subscription plans will launch only after the free trial expires. No charges apply right now.</p>
+
+          <div class="info-card sub-coming-soon-card">
+            <div class="plan-top">
+              <strong>Standard &amp; Municipal Tiers</strong>
+              <span class="sub-pill soon">Coming Soon</span>
+            </div>
+            <p>All mapping, 50m GPS verification, Before/Mid/After timelines, and exports remain free during the trial window.</p>
+          </div>
+        </div>
+
+        <div class="info-card">
+          <h3>Subscription Terms &amp; Policies</h3>
+          <p>Support contributions fund free-trial maintenance and award the Support Badge without extra privileges.</p>
+          <div class="legal-links-row">
+            <a href="terms.html#subscription">Subscription Terms &amp; Conditions</a>
+            <span>·</span>
+            <a href="terms.html">Terms &amp; Conditions</a>
+            <span>·</span>
+            <a href="privacy.html">Privacy Policy</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Social Media Links Popup (Non-individuals & Paid Supporter Individuals) -->
     <div id="socialLinksModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="socialModalTitle">
       <div class="modal-card">
@@ -511,5 +616,6 @@
   <script src="js/contributions.js"></script>
   <script src="js/impact-cards.js"></script>
   <script src="js/profile-orgs.js"></script>
+  <script src="js/subscription.js"></script>
 </body>
 </html>
