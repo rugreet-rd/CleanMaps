@@ -1,337 +1,3 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <meta name="description" content="CleanMap — Clean Streets. Clean Feed. Single-screen public proof-of-work mapping for street cleaning." />
-  <title>CleanMap | Clean Streets. Clean Feed.</title>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="style.css" />
-</head>
-<body>
-  <!-- Full-Viewport Locked App Shell -->
-  <div id="appShell" class="app-shell">
-
-    <!-- 1. Full-Screen Interactive Map Canvas -->
-    <div id="map" class="map-canvas" role="application" aria-label="CleanMap interactive map"></div>
-
-    <!-- 2. Top Floating Search Bar + Organizations Button -->
-    <header class="top-overlay">
-      <div class="search-pill" role="search">
-        <span class="search-brand" aria-hidden="true">♻</span>
-        <input
-          id="searchInput"
-          type="search"
-          autocomplete="off"
-          placeholder="Search @handle or 6-digit PIN code…"
-          aria-label="Search handle or PIN code"
-        />
-        <button id="clearSearchBtn" class="icon-clear hidden" type="button" aria-label="Clear search">✕</button>
-        <button id="orgsBtn" class="orgs-pill-btn" type="button" title="Browse joined organizations">
-          🏢 Orgs
-        </button>
-      </div>
-
-      <!-- Active Filter / Org Summary Strip (hidden until search/org selected) -->
-      <div id="activeFilterStrip" class="active-filter-strip hidden"></div>
-
-      <!-- Live Counter Chips Directly Below Search Bar -->
-      <div class="counter-chips" role="group" aria-label="Site status filters">
-        <button type="button" class="chip chip-all active" data-status-filter="all">
-          <span class="chip-dot dot-ink"></span>
-          <strong id="reportedCount">0</strong> Reported
-        </button>
-        <button type="button" class="chip chip-uncleaned" data-status-filter="reported">
-          <span class="chip-dot dot-red"></span>
-          <strong id="uncleanedCount">0</strong> Uncleaned
-        </button>
-        <button type="button" class="chip chip-cleaned" data-status-filter="cleaned">
-          <span class="chip-dot dot-green"></span>
-          <strong id="cleanedCount">0</strong> Cleaned
-        </button>
-      </div>
-    </header>
-
-    <!-- 3. Bottom-Right Floating Action Buttons (Above Bottom Nav Bar) -->
-    <div class="fab-stack">
-      <button id="locateBtn" class="fab fab-location" type="button" title="Know your location" aria-label="Know your location">
-        ◎
-      </button>
-      <button id="addPinFab" class="fab fab-add" type="button" title="Add a location pin" aria-label="Add a location pin">
-        ＋
-      </button>
-    </div>
-
-    <!-- 4. Fixed Bottom Navigation Bar -->
-    <nav class="bottom-nav" aria-label="Primary navigation">
-      <button type="button" class="nav-tab" data-open-sheet="aboutSheet">
-        <span class="nav-icon">ℹ️</span>
-        <span>About CleanMaps</span>
-      </button>
-      <button type="button" class="nav-tab" data-open-sheet="contributionsSheet">
-        <span class="nav-icon">📍</span>
-        <span>Your Contributions</span>
-      </button>
-      <button type="button" class="nav-tab" data-open-sheet="profileSheet">
-        <span class="nav-icon">👤</span>
-        <span>Your Profile</span>
-      </button>
-    </nav>
-
-    <!-- Optional Light Backdrop for Full Modals (Not used on Half-Screen Pin Creation so map stays interactive) -->
-    <div id="sheetBackdrop" class="sheet-backdrop hidden"></div>
-
-    <!-- =========================================================
-         RESIZABLE BOTTOM SHEETS (Google Maps Style)
-         data-default-vh="50" opens at half-screen; drag handle resizes vertically
-         ========================================================= -->
-
-    <!-- SHEET A: Half-Screen Pin Creation Sheet (50dvh default so map remains visible) -->
-    <section
-      id="createPinSheet"
-      class="bottom-sheet half-sheet hidden"
-      data-default-vh="50"
-      aria-label="Create location pin"
-    >
-      <div class="sheet-drag-zone" data-drag-target="createPinSheet">
-        <div class="drag-pill"></div>
-        <div class="sheet-header">
-          <div>
-            <span class="sheet-eyebrow">NEW HOTSPOT REPORT</span>
-            <h2>Add Location Pin</h2>
-          </div>
-          <button type="button" class="sheet-close" data-close-sheet="createPinSheet" aria-label="Close">✕</button>
-        </div>
-      </div>
-
-      <div class="sheet-body">
-        <div class="coord-banner">
-          <span>Pinned GPS: <b id="coordsText">Tap map or use + GPS</b></span>
-          <button type="button" id="useCurrentGpsBtn" class="mini-link-btn">◎ Use my GPS</button>
-        </div>
-
-        <form id="pinForm" class="sheet-form">
-          <div class="form-row-2">
-            <label>Location name <i>*</i>
-              <input id="pinName" required maxlength="80" placeholder="e.g. Market road corner" />
-            </label>
-            <label>Category <i>*</i>
-              <select id="pinCategory">
-                <option value="litter">Illegal littering</option>
-                <option value="dumping">Dumping ground</option>
-                <option value="drainage">Drainage waste</option>
-                <option value="dustbin">Public dustbin</option>
-              </select>
-            </label>
-          </div>
-
-          <div class="form-row-2">
-            <label>Status <i>*</i>
-              <select id="pinInitialStatus">
-                <option value="reported">Not Cleaned (Red)</option>
-                <option value="cleaned">Cleaned (Green)</option>
-              </select>
-            </label>
-            <label>Village / Ward / PIN
-              <input id="pinArea" maxlength="100" placeholder="Area or 6-digit PIN" />
-            </label>
-          </div>
-
-          <label>Nearby landmark
-            <input id="pinLandmark" maxlength="100" placeholder="Near school, bus stop, temple..." />
-          </label>
-
-          <label>Detected address
-            <input id="pinAddress" readonly placeholder="Auto-filled from pin coordinates" />
-          </label>
-
-          <label class="camera-upload-box">
-            <span>📷 Capture / Choose Site Photo <i>*</i></span>
-            <input id="sitePhoto" type="file" accept="image/*" capture="environment" required />
-          </label>
-          <div id="pinPhotoPreview" class="photo-preview"></div>
-
-          <div class="sheet-actions">
-            <button type="button" id="cancelPinBtn" class="btn light">Cancel</button>
-            <button type="submit" class="btn primary">Save Pin</button>
-          </div>
-        </form>
-      </div>
-    </section>
-
-    <!-- SHEET B: Organizations Directory Sheet -->
-    <section
-      id="orgsSheet"
-      class="bottom-sheet hidden"
-      data-default-vh="68"
-      aria-label="Joined Organizations"
-    >
-      <div class="sheet-drag-zone" data-drag-target="orgsSheet">
-        <div class="drag-pill"></div>
-        <div class="sheet-header">
-          <div>
-            <span class="sheet-eyebrow">VERIFIED &amp; ACTIVE GROUPS</span>
-            <h2>Joined Organizations</h2>
-          </div>
-          <button type="button" class="sheet-close" data-close-sheet="orgsSheet" aria-label="Close">✕</button>
-        </div>
-      </div>
-
-      <div class="sheet-body">
-        <p class="sheet-hint">Tap an organization to filter the map by its <code>@handle</code> and inspect its pins created and site updates.</p>
-        <input id="orgFilterInput" class="sheet-search" type="search" placeholder="Filter organizations by name or @handle…" />
-        <div id="orgsListContainer" class="orgs-list"></div>
-      </div>
-    </section>
-
-    <!-- SHEET C: Selected Site Details & Status / Cleanup Update Sheet -->
-    <section
-      id="siteDetailSheet"
-      class="bottom-sheet hidden"
-      data-default-vh="58"
-      aria-label="Selected site details"
-    >
-      <div class="sheet-drag-zone" data-drag-target="siteDetailSheet">
-        <div class="drag-pill"></div>
-        <div class="sheet-header">
-          <div>
-            <span id="detailStatusBadge" class="status-pill red">Not Cleaned</span>
-            <h2 id="detailTitle">Site Details</h2>
-          </div>
-          <button type="button" class="sheet-close" data-close-sheet="siteDetailSheet" aria-label="Close">✕</button>
-        </div>
-      </div>
-
-      <div class="sheet-body">
-        <div id="siteDetailsBody"></div>
-
-        <!-- Inline Single-Photo Status Update Form -->
-        <div id="updateWrap" class="inline-subform hidden">
-          <h3>Update Site Status</h3>
-          <form id="updateForm" class="sheet-form">
-            <label>Condition <i>*</i>
-              <select id="updateCondition">
-                <option value="reported">Not cleaned / waste present</option>
-                <option value="cleaned">Cleaned (verified clean)</option>
-              </select>
-            </label>
-            <button type="button" id="updateCheckGpsBtn" class="btn outline full">Check GPS and unlock camera</button>
-            <label class="camera-upload-box hidden" id="updateCameraLabel">
-              <span>📷 Current Photo <i>*</i></span>
-              <input id="updatePhoto" type="file" accept="image/*" capture="environment" required disabled />
-            </label>
-            <div id="updatePreview" class="photo-preview"></div>
-            <div class="sheet-actions">
-              <button type="button" id="cancelUpdateBtn" class="btn light">Cancel</button>
-              <button type="submit" class="btn primary">Publish Update</button>
-            </div>
-          </form>
-        </div>
-
-        <!-- Staged cleanup uploads are rendered here by js/site-updates.js -->
-        <div id="cleanupWrap" class="inline-subform hidden">
-          <p class="sheet-hint">Loading cleanup progress…</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- SHEET D: About CleanMaps Sheet -->
-    <section
-      id="aboutSheet"
-      class="bottom-sheet hidden"
-      data-default-vh="72"
-      aria-label="About CleanMaps"
-    >
-      <div class="sheet-drag-zone" data-drag-target="aboutSheet">
-        <div class="drag-pill"></div>
-        <div class="sheet-header">
-          <div>
-            <span class="sheet-eyebrow">RUGREET RESEARCH &amp; DEVELOPMENT</span>
-            <h2>About CleanMaps</h2>
-          </div>
-          <button type="button" class="sheet-close" data-close-sheet="aboutSheet" aria-label="Close">✕</button>
-        </div>
-      </div>
-
-      <div class="sheet-body">
-        <div class="info-card">
-          <h3>Clean Streets. Clean Feed.</h3>
-          <p>CleanMap is a free, single-theme civic proof-of-work ledger dedicated exclusively to location-pinned street cleanliness—zero political noise, zero comments, and verifiable Before / Mid / After timelines.</p>
-        </div>
-
-        <div class="info-card">
-          <h3>How to Report &amp; Verify</h3>
-          <ol class="compact-list">
-            <li>Tap <b>＋</b> (uses your live GPS) or <b>double-tap any spot on the map</b> to open the half-screen pin form.</li>
-            <li>Capture a live on-site photo and save to publish under your <code>@handle</code>.</li>
-            <li>Tap any pin to post a status update or <b>Before / Mid / After</b> cleanup record.</li>
-            <li>Use the top search bar or <b>🏢 Orgs</b> button to filter by organization <code>@handle</code> or 6-digit PIN code.</li>
-          </ol>
-        </div>
-
-        <div class="info-card">
-          <h3>Support &amp; Legal</h3>
-          <p>Visakhapatnam, Andhra Pradesh, BHARAT · <a href="mailto:support@rugreet.in">support@rugreet.in</a></p>
-          <div class="legal-links-row">
-            <a href="privacy.html">Privacy Policy</a>
-            <span>·</span>
-            <a href="terms.html">Terms &amp; Conditions</a>
-            <span>·</span>
-            <a href="https://play.google.com/store/books/details/Ananth_ram_Padi_Material_Mathematics?id=MMcnEgAAQBAJ" target="_blank" rel="noopener">Support R&amp;D</a>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- SHEET E: Your Contributions Sheet -->
-    <section
-      id="contributionsSheet"
-      class="bottom-sheet hidden"
-      data-default-vh="72"
-      aria-label="Your Contributions"
-    >
-      <div class="sheet-drag-zone" data-drag-target="contributionsSheet">
-        <div class="drag-pill"></div>
-        <div class="sheet-header">
-          <div>
-            <span class="sheet-eyebrow">PROOF-OF-WORK LEDGER</span>
-            <h2>Your Contributions <span id="contribCountPill" class="count-badge">0</span></h2>
-          </div>
-          <button type="button" class="sheet-close" data-close-sheet="contributionsSheet" aria-label="Close">✕</button>
-        </div>
-      </div>
-
-      <div class="sheet-body">
-        <p class="sheet-hint">Select up to <b>4 rows</b> to generate a QR-coded Social Impact Card, or export checked rows as JSON, CSV, or PDF.</p>
-
-        <div class="export-bar">
-          <button id="makeCardBtn" class="btn primary" type="button">🪪 Impact Card (Max 4)</button>
-          <button id="exportJsonBtn" class="btn outline" type="button">JSON</button>
-          <button id="exportCsvBtn" class="btn outline" type="button">CSV</button>
-          <button id="exportPdfBtn" class="btn outline" type="button">PDF</button>
-        </div>
-
-        <div id="cardOutputWrap" class="card-output-wrap hidden">
-          <div class="studio-controls">
-            <input type="text" id="cmOrgTitleInput" placeholder="Header / @handle" maxlength="40" />
-            <select id="cmCardFormat">
-              <option value="square">Square (1080×1080)</option>
-              <option value="story">Story (1080×1920)</option>
-            </select>
-          </div>
-          <canvas id="shareCardCanvas" width="1080" height="1080"></canvas>
-          <div class="sheet-actions">
-            <a id="downloadCardLink" class="btn primary" download="cleanmap-impact-card.png">Download PNG</a>
-            <button id="shareCardNativeBtn" class="btn outline" type="button">Share Card</button>
-          </div>
-        </div>
-
-        <div id="contributionsTableContainer" class="contrib-table-wrap">
-          <p class="sheet-hint">Sign in under <b>Your Profile</b> to view your recorded pins and updates.</p>
-        </div>
-      </div>
-    </section>
-
     <!-- SHEET F: Your Profile Sheet -->
     <section
       id="profileSheet"
@@ -344,7 +10,7 @@
         <div class="sheet-header">
           <div>
             <span class="sheet-eyebrow">ACCOUNT &amp; HANDLE</span>
-            <h2>Your Profile</h2>
+            <h2>Your Profile <span id="profBadgePill" class="v-badge hidden"></span></h2>
           </div>
           <button type="button" class="sheet-close" data-close-sheet="profileSheet" aria-label="Close">✕</button>
         </div>
@@ -357,39 +23,76 @@
         </div>
 
         <form id="profileForm" class="sheet-form hidden">
+          <div id="profVerificationBanner" class="verify-status-row hidden">
+            <span id="profVerifyBadgeText" class="pending-pill">Verification Pending</span>
+            <span id="profVerifyHint" class="sheet-hint" style="margin:0"></span>
+          </div>
+
           <label>Display name <i>*</i>
             <input id="profName" required maxlength="80" placeholder="Your or organisation name" />
           </label>
           <label>@handle <i>*</i>
             <input id="profHandle" required maxlength="45" placeholder="e.g. vizagyouthorg" />
           </label>
+
           <label>Account type
             <select id="profRole">
-              <option value="citizen">Citizen / Individual</option>
-              <option value="organization">Organisation / Youth Group / Govt Body</option>
+              <option value="individual">Individual</option>
+              <option value="organization">Organisation / Youth Group / NGO</option>
+              <option value="government">Government Body</option>
               <option value="worker">Worker (Verify Sub-Handle)</option>
             </select>
           </label>
 
-          <!-- Organisation Role Section -->
+          <!-- Organisation / NGO / Youth Group Section -->
           <div id="orgRoleBox" class="role-subbox hidden">
-            <label>Category
+            <label>Category <i>*</i>
               <select id="orgCategory">
                 <option value="Youth Group">Youth Group</option>
-                <option value="Organisation">Organisation / NGO</option>
-                <option value="Government Body">Government Body</option>
+                <option value="Organisation / NGO">Organisation / NGO</option>
               </select>
             </label>
-            <label>Organisation details
-              <textarea id="orgDetails" rows="2" placeholder="Registration, Panchayat, or jurisdiction details"></textarea>
+          </div>
+
+          <!-- Government Body Section -->
+          <div id="govRoleBox" class="role-subbox hidden">
+            <label>Government category <i>*</i>
+              <select id="govCategory">
+                <option value="Municipal Corporation">Municipal Corporation</option>
+                <option value="Municipality">Municipality</option>
+                <option value="Nagar Panchayat">Nagar Panchayat</option>
+                <option value="Grama Panchayat">Grama Panchayat</option>
+              </select>
             </label>
-            <label>Proof document
+          </div>
+
+          <!-- Shared Contact + Proof + Social Links (Hidden for Individual) -->
+          <div id="entityDetailsBox" class="role-subbox hidden">
+            <div class="form-row-2">
+              <label>Contact phone <i>*</i>
+                <input id="contactPhone" type="tel" maxlength="25" placeholder="+91 98xxxxxxxx" />
+              </label>
+              <label>Contact email <i>*</i>
+                <input id="contactEmail" type="email" maxlength="120" placeholder="verify@org.in" />
+              </label>
+            </div>
+
+            <label>Organisation / jurisdiction details
+              <textarea id="orgDetails" rows="2" placeholder="Registration, ward/zone, or jurisdiction details"></textarea>
+            </label>
+
+            <label>Proof document (saved to profile documents)
               <input id="orgProofFile" type="file" accept="image/*,.pdf" />
             </label>
-            <p class="sheet-hint" id="orgVerifyStatus">Verification status: Unverified</p>
-            <button type="button" id="submitOrgVerifyBtn" class="btn outline full">Request Organisation Verification</button>
+            <p class="sheet-hint" id="orgVerifyStatus">Verification status: Pending</p>
+            <button type="button" id="submitOrgVerifyBtn" class="btn outline full">Submit Verification Document</button>
 
-            <div class="workers-section">
+            <div class="social-trigger-row">
+              <button type="button" id="openSocialLinksBtn" class="btn light full">🔗 Social Media Links</button>
+              <small id="socialGateHint" class="sheet-hint"></small>
+            </div>
+
+            <div id="orgWorkersWrap" class="workers-section hidden">
               <div class="workers-head">
                 <strong>Workers (@subhandle.<span id="orgSuffixDisplay">org</span>)</strong>
                 <button type="button" id="addWorkerBtn" class="btn light">+ Add worker</button>
@@ -420,24 +123,35 @@
       </div>
     </section>
 
-    <div id="toast" role="status" aria-live="polite"></div>
-  </div>
-
-  <!-- External Libraries -->
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
-
-  <!-- Modular CleanMap Scripts -->
-  <script src="js/config.js"></script>
-  <script src="js/supabase-data.js"></script>
-  <script src="js/sheets.js"></script>
-  <script src="js/map-core.js"></script>
-  <script src="js/search-and-orgs.js"></script>
-  <script src="js/pin-create.js"></script>
-  <script src="js/site-updates.js"></script>
-  <script src="js/contributions.js"></script>
-  <script src="js/impact-cards.js"></script>
-  <script src="js/profile-orgs.js"></script>
-</body>
-</html>
+    <!-- Social Media Links Popup (Non-individuals & Paid Supporter Individuals) -->
+    <div id="socialLinksModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="socialModalTitle">
+      <div class="modal-card">
+        <div class="sheet-header">
+          <div>
+            <span class="sheet-eyebrow">PROFILE LINKS</span>
+            <h3 id="socialModalTitle">Social Media Links</h3>
+          </div>
+          <button type="button" id="closeSocialLinksBtn" class="sheet-close" aria-label="Close">✕</button>
+        </div>
+        <div class="sheet-form" style="margin-top:10px">
+          <label>Website
+            <input id="socWebsite" type="url" placeholder="https://example.org" />
+          </label>
+          <label>Instagram
+            <input id="socInstagram" type="url" placeholder="https://instagram.com/handle" />
+          </label>
+          <label>Facebook
+            <input id="socFacebook" type="url" placeholder="https://facebook.com/handle" />
+          </label>
+          <label>X (Twitter)
+            <input id="socX" type="url" placeholder="https://x.com/handle" />
+          </label>
+          <label>LinkedIn
+            <input id="socLinkedin" type="url" placeholder="https://linkedin.com/company/handle" />
+          </label>
+          <div class="sheet-actions">
+            <button type="button" id="saveSocialLinksBtn" class="btn primary full">Save Links</button>
+          </div>
+        </div>
+      </div>
+    </div>
