@@ -1047,3 +1047,61 @@ button, input, select, textarea {
   font-size: 11px;
   font-weight: 600;
 }
+/* Dynamic Organisation & Worker Filter Tabs + Date Filter */
+.contrib-worker-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  scrollbar-width: none;
+}
+
+.contrib-worker-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.contrib-tab {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.contrib-tab.active {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+}
+
+.contrib-date-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.contrib-date-bar label {
+  display: flex;
+  flex-direction: column;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  flex: 1;
+  min-width: 120px;
+}
+
+.contrib-date-bar input[type="date"] {
+  margin-top: 3px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12px;
+  background: #fff;
+}
