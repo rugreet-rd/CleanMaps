@@ -2,12 +2,23 @@
   "use strict";
 
   const CM = window.CleanMap;
-  const { $, STATE, esc, cleanHandle, toast } = CM;
+  const { $, CONFIG, STATE, esc, cleanHandle, pinShareUrl, toast } = CM;
 
   let activeTabHandle = "all"; // "all" = Organisation + all workers
   let filterFromDate = "";
   let filterToDate = "";
   let lastFilteredRows = [];
+  let rowLookupMap = new Map();
+
+  const PLATFORM_META = {
+    platformName: "CleanMaps (RuGreeT R&D)",
+    website: "https://cleanmaps.rugreet.in",
+    websiteLabel: "cleanmaps.rugreet.in",
+    tagline: "See your nearby illegal dumping sites, dustbins cleaned or not.",
+    subtitle: "A free public plastic and sanitation reporting platform.",
+    hq: "Visakhapatnam, Andhra Pradesh, Bharat",
+    supportEmail: "support@rugreet.in"
+  };
 
   function isOrgAccount() {
     if (!STATE.currentUser) return false;
@@ -26,7 +37,6 @@
     const myHandle = cleanHandle(getOrgProfile().handle);
     const map = new Map();
 
-    // From organization_workers table
     (STATE.orgWorkersList || []).forEach(w => {
       if (w.orgUserId === meId || (myHandle && cleanHandle(w.orgHandle) === myHandle)) {
         const h = cleanHandle(w.fullSubHandle || `${w.subPrefix}.${w.orgHandle}`);
@@ -40,7 +50,6 @@
       }
     });
 
-    // Include any linked workers in profilesMap
     Object.entries(STATE.profilesMap).forEach(([uid, p]) => {
       if (p.parentOrgId === meId && p.handle) {
         const h = cleanHandle(p.handle);
@@ -92,10 +101,28 @@
     return true;
   }
 
+  function computeSiteConditionDays(site) {
+    if (typeof CM.daysStatusBadge === "function") {
+      const tmp = document.createElement("div");
+      tmp.innerHTML = CM.daysStatusBadge(site);
+      const text = (tmp.textContent || "").trim();
+      if (text) return text;
+    }
+
+    const latestTs = Math.max(
+      rowTimestamp(site.created, site.createdTs),
+      ...(site.history || []).map(h => rowTimestamp(h.time, h.created))
+    );
+    const days = latestTs ? Math.max(0, Math.floor((Date.now() - latestTs) / 86400000)) : 0;
+    const label = site.status === "cleaned" ? "Cleaned" : "Not Cleaned";
+    return `${label} · ${days}d`;
+  }
+
   function collectFilteredRows() {
     const teamIds = getTeamUserIds();
     const myHandle = cleanHandle(getOrgProfile().handle);
     const rows = [];
+    rowLookupMap = new Map();
 
     const matchesTeam = (byId, byHandle) => {
       if (byId && teamIds.has(byId)) return true;
@@ -108,21 +135,40 @@
       return cleanHandle(byHandle) === cleanHandle(activeTabHandle);
     };
 
+    const pushRow = (row) => {
+      rows.push(row);
+      rowLookupMap.set(row.id, row);
+    };
+
     (STATE.sites || []).forEach(site => {
       const siteTs = rowTimestamp(site.created, site.createdTs);
+      const conditionDays = computeSiteConditionDays(site);
+      const latStr = Number.isFinite(Number(site.lat)) ? Number(site.lat).toFixed(5) : "0.00000";
+      const lngStr = Number.isFinite(Number(site.lng)) ? Number(site.lng).toFixed(5) : "0.00000";
+      const shareUrl = typeof pinShareUrl === "function" ? pinShareUrl(site.id) : `${PLATFORM_META.website}?pin=${encodeURIComponent(site.id)}`;
+
       if (matchesTeam(site.byId, site.byHandle) && matchesTab(site.byHandle) && passesDateFilter(siteTs)) {
-        rows.push({
+        pushRow({
           id: site.id,
           siteId: site.id,
           siteName: site.name,
+          locationName: site.name,
           area: site.area || "",
           type: "Pin Created",
+          stage: "Pin Created",
+          siteCondition: conditionDays,
           status: site.status,
+          condition: site.status || "reported",
           by: site.by || "",
           byHandle: cleanHandle(site.byHandle),
+          handle: site.byHandle ? `@${cleanHandle(site.byHandle)}` : "@cleanmap",
+          lat: latStr,
+          lng: lngStr,
+          pinLink: shareUrl,
           time: site.created || "",
           ts: siteTs,
-          photo: site.photo || ""
+          photo: site.photo || "",
+          thumb: site.photo || ""
         });
       }
 
@@ -133,36 +179,56 @@
             if (!item) return;
             const ts = rowTimestamp(item.time, item.created);
             if (matchesTeam(item.byId, item.byHandle) && matchesTab(item.byHandle) && passesDateFilter(ts)) {
-              rows.push({
+              const cond = stage === "after" ? "cleaned" : (site.status || "reported");
+              pushRow({
                 id: `${h.id}-${stage}`,
                 siteId: site.id,
                 siteName: site.name,
+                locationName: site.name,
                 area: site.area || "",
                 type: `Cleanup (${stage})`,
+                stage: `Cleanup · ${stage}`,
+                siteCondition: conditionDays,
                 status: stage === "after" ? "cleaned" : "in progress",
+                condition: cond,
                 by: item.by || "",
                 byHandle: cleanHandle(item.byHandle),
+                handle: item.byHandle ? `@${cleanHandle(item.byHandle)}` : "@cleanmap",
+                lat: latStr,
+                lng: lngStr,
+                pinLink: shareUrl,
                 time: item.time || "",
                 ts,
-                photo: item.photo || ""
+                photo: item.photo || "",
+                thumb: item.photo || site.photo || ""
               });
             }
           });
         } else {
           const ts = rowTimestamp(h.time, h.created);
           if (matchesTeam(h.byId, h.byHandle) && matchesTab(h.byHandle) && passesDateFilter(ts)) {
-            rows.push({
+            const cond = h.condition || site.status || "reported";
+            pushRow({
               id: h.id,
               siteId: site.id,
               siteName: site.name,
+              locationName: site.name,
               area: site.area || "",
               type: "Status Update",
-              status: h.condition || "",
+              stage: "Status Update",
+              siteCondition: conditionDays,
+              status: cond,
+              condition: cond,
               by: h.by || "",
               byHandle: cleanHandle(h.byHandle),
+              handle: h.byHandle ? `@${cleanHandle(h.byHandle)}` : "@cleanmap",
+              lat: latStr,
+              lng: lngStr,
+              pinLink: shareUrl,
               time: h.time || "",
               ts,
-              photo: h.photo || ""
+              photo: h.photo || "",
+              thumb: h.photo || site.photo || ""
             });
           }
         }
@@ -173,14 +239,23 @@
   }
 
   function getSelectedRowsForExport() {
-    const checkedIds = new Set(
-      Array.from(document.querySelectorAll(".contrib-row-check:checked")).map(cb => cb.dataset.rowId)
-    );
-    if (checkedIds.size > 0) {
-      return lastFilteredRows.filter(r => checkedIds.has(r.id));
+    const checkedIds = Array.from(document.querySelectorAll(".contrib-row-check:checked"))
+      .map(cb => cb.dataset.rowId);
+    if (checkedIds.length > 0) {
+      return checkedIds.map(id => rowLookupMap.get(id)).filter(Boolean);
     }
     return lastFilteredRows;
   }
+
+  CM.getSelectedContributionRows = function getSelectedContributionRows() {
+    const checkedIds = Array.from(document.querySelectorAll(".contrib-row-check:checked"))
+      .map(cb => cb.dataset.rowId);
+    const maxRows = CONFIG?.MAX_CARD_ROWS || 4;
+    if (checkedIds.length > 0) {
+      return checkedIds.map(id => rowLookupMap.get(id)).filter(Boolean).slice(0, maxRows);
+    }
+    return [];
+  };
 
   function buildReportMetadata() {
     const org = getOrgProfile();
@@ -191,20 +266,25 @@
       ? workers.filter(w => cleanHandle(w.handle) === cleanHandle(activeTabHandle))
       : workers;
 
+    const contractRef = `CM-CN-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${cleanHandle(org.handle || "ORG").toUpperCase().slice(0, 8)}`;
+
     return {
+      contractRef,
       generatedAt: new Date().toLocaleString(),
       dateRange: filterFromDate || filterToDate
         ? `${filterFromDate || "Start"} to ${filterToDate || "Present"}`
         : "All dates",
+      platform: PLATFORM_META,
       organisation: {
-        name: org.displayName || "Organisation",
+        name: org.displayName || STATE.currentUser?.user_metadata?.full_name || "Contributor",
         handle: org.handle ? `@${cleanHandle(org.handle)}` : "",
-        category: org.orgCategory || org.role || "",
+        category: org.orgCategory || org.role || "Individual",
         phone: org.contactPhone || "",
         email: org.contactEmail || STATE.currentUser?.email || "",
         details: org.orgDetails || ""
       },
       scope: isSingleWorker ? `Worker: @${activeTabHandle}` : "Organisation (All Team Uploads)",
+      isSingleWorker,
       workers: selectedWorkers
     };
   }
@@ -223,68 +303,73 @@
 
   function exportJson() {
     const rows = getSelectedRowsForExport();
-    if (!rows.length) return toast("No rows to export.");
+    if (!rows.length) return toast("Select rows or ensure uploads exist to export.");
     const payload = {
-      report: buildReportMetadata(),
+      contractNote: buildReportMetadata(),
       records: rows.map(r => ({
         siteName: r.siteName,
         area: r.area,
         type: r.type,
+        siteCondition: r.siteCondition,
         status: r.status,
         by: r.by,
         byHandle: r.byHandle ? `@${r.byHandle}` : "",
-        time: r.time
+        time: r.time,
+        pinLink: r.pinLink
       }))
     };
     const slug = activeTabHandle === "all" ? "org-team" : activeTabHandle;
-    downloadBlob(JSON.stringify(payload, null, 2), `cleanmap-${slug}-report.json`, "application/json");
-    toast("JSON report downloaded.");
+    downloadBlob(JSON.stringify(payload, null, 2), `cleanmap-${slug}-contract-note.json`, "application/json");
+    toast("JSON contract note downloaded.");
   }
 
   function exportCsv() {
     const rows = getSelectedRowsForExport();
-    if (!rows.length) return toast("No rows to export.");
+    if (!rows.length) return toast("Select rows or ensure uploads exist to export.");
     const meta = buildReportMetadata();
     const escCsv = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
 
     const lines = [
+      ["Platform", meta.platform.platformName, "Website", meta.platform.website].map(escCsv).join(","),
+      ["Contract Note Ref", meta.contractRef, "Generated", meta.generatedAt].map(escCsv).join(","),
       ["Organisation", meta.organisation.name, meta.organisation.handle].map(escCsv).join(","),
-      ["Category", meta.organisation.category].map(escCsv).join(","),
-      ["Contact", meta.organisation.phone, meta.organisation.email].map(escCsv).join(","),
+      ["Category", meta.organisation.category, "Contact", [meta.organisation.phone, meta.organisation.email].filter(Boolean).join(" / ")].map(escCsv).join(","),
       ["Address / Details", meta.organisation.details].map(escCsv).join(","),
       ["Scope", meta.scope, "Date Range", meta.dateRange].map(escCsv).join(",")
     ];
 
     if (meta.workers.length) {
-      lines.push(["Workers", meta.workers.map(w => `${w.name} (@${w.handle}) ${w.email}`).join(" | ")].map(escCsv).join(","));
+      const label = meta.isSingleWorker ? "Selected Worker" : "Workers Included";
+      lines.push([label, meta.workers.map(w => `${w.name} (@${w.handle}) ${w.email}`).join(" | ")].map(escCsv).join(","));
     }
 
     lines.push("");
-    lines.push(["Site Name", "Area / PIN", "Action", "Status", "Contributor", "Handle", "Date & Time"].map(escCsv).join(","));
+    lines.push(["Site Name", "Area / PIN", "Action", "Site Condition", "Status", "Contributor", "Handle", "Date & Time"].map(escCsv).join(","));
     rows.forEach(r => {
-      lines.push([r.siteName, r.area, r.type, r.status, r.by, r.byHandle ? `@${r.byHandle}` : "", r.time].map(escCsv).join(","));
+      lines.push([r.siteName, r.area, r.type, r.siteCondition, r.status, r.by, r.byHandle ? `@${r.byHandle}` : "", r.time].map(escCsv).join(","));
     });
 
     const slug = activeTabHandle === "all" ? "org-team" : activeTabHandle;
-    downloadBlob(lines.join("\n"), `cleanmap-${slug}-report.csv`, "text/csv;charset=utf-8");
-    toast("CSV report downloaded.");
+    downloadBlob(lines.join("\n"), `cleanmap-${slug}-contract-note.csv`, "text/csv;charset=utf-8");
+    toast("CSV contract note downloaded.");
   }
 
   function exportPdf() {
     const rows = getSelectedRowsForExport();
-    if (!rows.length) return toast("No rows to export.");
+    if (!rows.length) return toast("Select rows or ensure uploads exist to export.");
     const meta = buildReportMetadata();
 
     const workerHtml = meta.workers.length
       ? meta.workers.map(w =>
           `<li><b>${esc(w.name)}</b> · <code>@${esc(w.handle)}</code>${w.email ? ` · ${esc(w.email)}` : ""}</li>`
         ).join("")
-      : `<li>No linked workers listed.</li>`;
+      : `<li>${esc(meta.organisation.name)} (${esc(meta.organisation.handle || "Direct")})</li>`;
 
     const tableRowsHtml = rows.map(r => `
       <tr>
-        <td>${esc(r.siteName)}${r.area ? `<br><small>${esc(r.area)}</small>` : ""}</td>
+        <td><b>${esc(r.siteName)}</b>${r.area ? `<br><small>${esc(r.area)}</small>` : ""}</td>
         <td>${esc(r.type)}</td>
+        <td>${esc(r.siteCondition)}</td>
         <td>${esc(r.status)}</td>
         <td>${esc(r.by)}<br><small>@${esc(r.byHandle || "—")}</small></td>
         <td>${esc(r.time)}</td>
@@ -292,54 +377,123 @@
     `).join("");
 
     const win = window.open("", "_blank");
-    if (!win) return toast("Allow pop-ups to export the PDF report.");
+    if (!win) return toast("Allow pop-ups to export the PDF contract note.");
 
     win.document.write(`<!doctype html>
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>CleanMaps Progress Report - ${esc(meta.organisation.name)}</title>
+  <title>Contract Note - ${esc(meta.contractRef)}</title>
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; color: #202124; padding: 24px; max-width: 960px; margin: 0 auto; }
-    .header-box { border: 1px solid #dadce0; border-radius: 10px; padding: 14px 16px; margin-bottom: 16px; background: #f8fbf9; }
-    h1 { margin: 0 0 6px; font-size: 20px; color: #13652c; }
-    h2 { margin: 14px 0 6px; font-size: 14px; }
-    p { margin: 3px 0; font-size: 13px; }
-    ul { margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; }
-    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12px; }
-    th, td { border: 1px solid #dadce0; padding: 7px 8px; text-align: left; vertical-align: top; }
-    th { background: #e6f4ea; color: #13652c; }
-    @media print { button { display: none; } }
+    body { font-family: system-ui, -apple-system, sans-serif; color: #202124; padding: 24px; max-width: 980px; margin: 0 auto; }
+    .cn-wrap { border: 2px solid #13652c; border-radius: 10px; overflow: hidden; }
+    .cn-top { display: flex; justify-content: space-between; gap: 12px; background: #13652c; color: #fff; padding: 14px 18px; }
+    .cn-top h1 { margin: 0; font-size: 18px; letter-spacing: 0.4px; }
+    .cn-sub { font-size: 11.5px; opacity: 0.92; margin-top: 2px; }
+    .cn-meta-grid { display: grid; grid-template-columns: 1.2fr 1fr; border-bottom: 1px solid #dadce0; }
+    .cn-cell { padding: 12px 16px; border-right: 1px solid #dadce0; font-size: 12.5px; }
+    .cn-cell:last-child { border-right: 0; }
+    .cn-label { font-size: 10px; font-weight: 800; text-transform: uppercase; color: #13652c; letter-spacing: 0.6px; margin-bottom: 4px; }
+    .cn-workers { padding: 10px 16px; background: #f8fbf9; border-bottom: 1px solid #dadce0; font-size: 12px; }
+    .cn-workers ul { margin: 4px 0 0; padding-left: 18px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border-bottom: 1px solid #dadce0; padding: 8px 10px; text-align: left; vertical-align: top; }
+    th { background: #e6f4ea; color: #13652c; font-size: 11px; text-transform: uppercase; }
+    .cn-foot { padding: 10px 16px; background: #f1f3f4; font-size: 11px; color: #5f6368; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    @media print { body { padding: 0; } }
   </style>
 </head>
 <body>
-  <div class="header-box">
-    <h1>${esc(meta.organisation.name)} ${esc(meta.organisation.handle)}</h1>
-    ${meta.organisation.category ? `<p><b>Category:</b> ${esc(meta.organisation.category)}</p>` : ""}
-    ${meta.organisation.phone || meta.organisation.email ? `<p><b>Contact:</b> ${esc([meta.organisation.phone, meta.organisation.email].filter(Boolean).join(" · "))}</p>` : ""}
-    ${meta.organisation.details ? `<p><b>Address / Jurisdiction:</b> ${esc(meta.organisation.details)}</p>` : ""}
-    <p><b>Report Scope:</b> ${esc(meta.scope)} · <b>Date Range:</b> ${esc(meta.dateRange)} · <b>Generated:</b> ${esc(meta.generatedAt)}</p>
-    <h2>${activeTabHandle === "all" ? "Workers Included" : "Selected Worker Details"}</h2>
-    <ul>${workerHtml}</ul>
+  <div class="cn-wrap">
+    <div class="cn-top">
+      <div>
+        <h1>CONTRACT NOTE · PROOF OF WORK LEDGER</h1>
+        <div class="cn-sub">${esc(meta.platform.platformName)} · ${esc(meta.platform.tagline)}</div>
+      </div>
+      <div style="text-align:right;font-size:12px;">
+        <div><b>Ref:</b> ${esc(meta.contractRef)}</div>
+        <div><b>Date:</b> ${esc(meta.generatedAt)}</div>
+      </div>
+    </div>
+
+    <div class="cn-meta-grid">
+      <div class="cn-cell">
+        <div class="cn-label">Organisation / Account Details</div>
+        <div><b>${esc(meta.organisation.name)}</b> ${esc(meta.organisation.handle)}</div>
+        <div>Category: ${esc(meta.organisation.category)}</div>
+        ${meta.organisation.phone || meta.organisation.email ? `<div>Contact: ${esc([meta.organisation.phone, meta.organisation.email].filter(Boolean).join(" · "))}</div>` : ""}
+        ${meta.organisation.details ? `<div>Address / Jurisdiction: ${esc(meta.organisation.details)}</div>` : ""}
+      </div>
+      <div class="cn-cell">
+        <div class="cn-label">Statement Summary</div>
+        <div><b>Scope:</b> ${esc(meta.scope)}</div>
+        <div><b>Period:</b> ${esc(meta.dateRange)}</div>
+        <div><b>Total Records:</b> ${rows.length}</div>
+        <div><b>Portal:</b> ${esc(meta.platform.websiteLabel)}</div>
+      </div>
+    </div>
+
+    <div class="cn-workers">
+      <div class="cn-label">${meta.isSingleWorker ? "Contributing Worker Details" : "Contributing Workers Included"}</div>
+      <ul>${workerHtml}</ul>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Site &amp; Area</th>
+          <th>Action</th>
+          <th>Site Condition</th>
+          <th>Status</th>
+          <th>Uploaded By</th>
+          <th>Timestamp</th>
+        </tr>
+      </thead>
+      <tbody>${tableRowsHtml}</tbody>
+    </table>
+
+    <div class="cn-foot">
+      <span>${esc(meta.platform.subtitle)}</span>
+      <span>${esc(meta.platform.hq)} · ${esc(meta.platform.supportEmail)}</span>
+    </div>
   </div>
-
-  <table>
-    <thead>
-      <tr>
-        <th>Site &amp; Area</th>
-        <th>Action</th>
-        <th>Status</th>
-        <th>Uploaded By</th>
-        <th>Date &amp; Time</th>
-      </tr>
-    </thead>
-    <tbody>${tableRowsHtml}</tbody>
-  </table>
-
   <script>window.onload = () => { window.print(); };</script>
 </body>
 </html>`);
     win.document.close();
+  }
+
+  function ensureDownloadActionButton() {
+    const bar = document.querySelector(".export-bar");
+    if (!bar || $("downloadSelectedBtn")) return;
+
+    const btn = document.createElement("button");
+    btn.id = "downloadSelectedBtn";
+    btn.type = "button";
+    btn.className = "btn primary";
+    btn.textContent = "⬇ Download Selected";
+    btn.style.touchAction = "manipulation";
+    bar.appendChild(btn);
+
+    btn.addEventListener("click", () => {
+      const format = $("contribDownloadFormat")?.value || "pdf";
+      if (format === "json") return exportJson();
+      if (format === "csv") return exportCsv();
+      return exportPdf();
+    });
+
+    if (!$("contribDownloadFormat")) {
+      const sel = document.createElement("select");
+      sel.id = "contribDownloadFormat";
+      sel.className = "sheet-search";
+      sel.style.cssText = "width:auto;margin-top:0;padding:8px 10px;";
+      sel.innerHTML = `
+        <option value="pdf">PDF Contract Note</option>
+        <option value="csv">CSV</option>
+        <option value="json">JSON</option>
+      `;
+      bar.appendChild(sel);
+    }
   }
 
   CM.renderContributionsTable = function renderContributionsTable() {
@@ -347,8 +501,12 @@
     const countPill = $("contribCountPill");
     if (!container) return;
 
+    ensureDownloadActionButton();
+
     if (!STATE.currentUser) {
       if (countPill) countPill.textContent = "0";
+      lastFilteredRows = [];
+      rowLookupMap = new Map();
       container.innerHTML = `<p class="sheet-hint">Sign in under <b>Your Profile</b> to view your recorded pins and updates.</p>`;
       return;
     }
@@ -389,6 +547,7 @@
               <th><input type="checkbox" id="contribSelectAll" /></th>
               <th>Photo</th>
               <th>Site &amp; Action</th>
+              <th>Site Condition</th>
               <th>By (@handle)</th>
               <th>Status</th>
             </tr>
@@ -399,6 +558,7 @@
                 <td><input type="checkbox" class="contrib-row-check" data-row-id="${esc(r.id)}" /></td>
                 <td>${r.photo ? `<img class="contrib-thumb" src="${esc(r.photo)}" alt="" />` : "—"}</td>
                 <td><b>${esc(r.siteName)}</b><br><small>${esc(r.type)} · ${esc(r.time || "")}</small></td>
+                <td><small>${esc(r.siteCondition)}</small></td>
                 <td>${esc(r.by || "—")}<br><code>@${esc(r.byHandle || "—")}</code></td>
                 <td>${esc(r.status || "")}</td>
               </tr>
