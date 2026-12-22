@@ -2,683 +2,442 @@
   "use strict";
 
   const CM = window.CleanMap;
-  const { $, CONFIG, STATE, esc, cleanHandle, pinShareUrl, toast } = CM;
+  const { $, STATE, esc, cleanHandle, toast } = CM;
 
-  // Edit these organization details anytime before exporting Excel/CSV or PDF reports
-  const COMPANY_INFO = {
-    companyName: "RuGreeT Research and Development",
-    softwareName: "CleanMaps",
-    address: "Sample Office Block, Main Road, Hukumpeta, Alluri Sitarama Raju District, Andhra Pradesh - 533477, India",
-    email: "contact@rugreet.in",
-    mobile: "+91 90000 00000",
-    registrationNumber: "REG-SAMPLE-2026-0001"
-  };
+  let activeTabHandle = "all"; // "all" = Organisation + all workers
+  let filterFromDate = "";
+  let filterToDate = "";
+  let lastFilteredRows = [];
 
-  let activeExportFormat = "card"; // "card" | "pdf" | "csv" | "json"
-
-  function triggerDownload(filename, content, mimeType) {
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  function isOrgAccount() {
+    if (!STATE.currentUser) return false;
+    const role = STATE.profilesMap[STATE.currentUser.id]?.role;
+    return role === "organization" || role === "government";
   }
 
-  function getContributorInfo() {
-    const user = STATE.currentUser;
-    if (!user) {
-      return {
-        name: "Guest",
-        handle: "—",
-        email: "—",
-        role: "—",
-        orgCategory: "",
-        verified: "No"
-      };
-    }
-    const prof = STATE.profilesMap[user.id] || {};
-    const rawHandle = prof.handle || (user.email || "").split("@")[0] || "user";
-    return {
-      name: prof.displayName || user.user_metadata?.full_name || rawHandle,
-      handle: `@${cleanHandle(rawHandle)}`,
-      email: user.email || "—",
-      role: prof.role || "citizen",
-      orgCategory: prof.role === "organization" ? (prof.orgCategory || "") : "",
-      verified: prof.verified ? "Verified" : prof.pendingReview ? "Pending Review" : "Unverified"
-    };
+  function getOrgProfile() {
+    if (!STATE.currentUser) return {};
+    return STATE.profilesMap[STATE.currentUser.id] || {};
   }
 
-  function formatDaysStatus(condition, eventTs) {
-    if (!eventTs || !Number.isFinite(Number(eventTs))) return "—";
-    const days = Math.max(0, Math.floor((Date.now() - Number(eventTs)) / 86400000));
-    const isCleaned = condition === "cleaned";
-    if (days === 0) {
-      return isCleaned ? "Cleaned today" : "0 days (Not cleaned)";
-    }
-    const unit = days === 1 ? "day" : "days";
-    return isCleaned ? `${days} ${unit} ago (Cleaned)` : `${days} ${unit} (Not cleaned)`;
-  }
-
-  function buildFullAddress(site) {
-    const parts = [site.address, site.landmark, site.area].map(v => String(v || "").trim()).filter(Boolean);
-    const unique = [];
-    parts.forEach(p => {
-      if (!unique.some(u => u.toLowerCase().includes(p.toLowerCase()))) {
-        unique.push(p);
-      }
-    });
-    return unique.join(", ") || "Address not recorded";
-  }
-
-  function generateContractNoteRef() {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, "0");
-    const d = String(now.getDate()).padStart(2, "0");
-    const suffix = String(now.getTime()).slice(-5);
-    return `CM-CN-${y}${m}${d}-${suffix}`;
-  }
-
-  CM.collectUserContributionRows = function collectUserContributionRows() {
+  function getTeamWorkers() {
     if (!STATE.currentUser) return [];
+    const meId = STATE.currentUser.id;
+    const myHandle = cleanHandle(getOrgProfile().handle);
+    const map = new Map();
 
-    const allowedUserIds = new Set([STATE.currentUser.id]);
-    Object.entries(STATE.profilesMap).forEach(([uidKey, prof]) => {
-      if (prof.parentOrgId === STATE.currentUser.id) {
-        allowedUserIds.add(uidKey);
+    // From organization_workers table
+    (STATE.orgWorkersList || []).forEach(w => {
+      if (w.orgUserId === meId || (myHandle && cleanHandle(w.orgHandle) === myHandle)) {
+        const h = cleanHandle(w.fullSubHandle || `${w.subPrefix}.${w.orgHandle}`);
+        if (!h) return;
+        map.set(h, {
+          name: w.workerName || h,
+          handle: h,
+          email: w.workerEmail || "",
+          linkedUserId: w.linkedUserId || null
+        });
       }
     });
 
-    const rows = [];
-    STATE.sites.forEach(site => {
-      const fullAddress = buildFullAddress(site);
+    // Include any linked workers in profilesMap
+    Object.entries(STATE.profilesMap).forEach(([uid, p]) => {
+      if (p.parentOrgId === meId && p.handle) {
+        const h = cleanHandle(p.handle);
+        if (!map.has(h)) {
+          map.set(h, {
+            name: p.displayName || h,
+            handle: h,
+            email: p.contactEmail || "",
+            linkedUserId: uid
+          });
+        }
+      }
+    });
 
-      if (site.byId && allowedUserIds.has(site.byId)) {
-        const handleName = STATE.profilesMap[site.byId]?.handle || site.byHandle;
-        const createdTs = site.createdTs || (site.created ? Date.parse(site.created) : null);
-        const cond = site.status || "reported";
+    return Array.from(map.values()).sort((a, b) => a.handle.localeCompare(b.handle));
+  }
+
+  function getTeamUserIds() {
+    const ids = new Set();
+    if (!STATE.currentUser) return ids;
+    ids.add(STATE.currentUser.id);
+    getTeamWorkers().forEach(w => {
+      if (w.linkedUserId) ids.add(w.linkedUserId);
+    });
+    return ids;
+  }
+
+  function rowTimestamp(rawTime, fallbackCreated) {
+    if (fallbackCreated && Number.isFinite(Number(fallbackCreated))) return Number(fallbackCreated);
+    if (rawTime) {
+      const parsed = Date.parse(rawTime);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return 0;
+  }
+
+  function passesDateFilter(ts) {
+    if (!filterFromDate && !filterToDate) return true;
+    if (!ts) return false;
+    const d = new Date(ts);
+    if (filterFromDate) {
+      const start = new Date(`${filterFromDate}T00:00:00`).getTime();
+      if (d.getTime() < start) return false;
+    }
+    if (filterToDate) {
+      const end = new Date(`${filterToDate}T23:59:59.999`).getTime();
+      if (d.getTime() > end) return false;
+    }
+    return true;
+  }
+
+  function collectFilteredRows() {
+    const teamIds = getTeamUserIds();
+    const myHandle = cleanHandle(getOrgProfile().handle);
+    const rows = [];
+
+    const matchesTeam = (byId, byHandle) => {
+      if (byId && teamIds.has(byId)) return true;
+      const h = cleanHandle(byHandle);
+      return Boolean(myHandle && h && (h === myHandle || h.endsWith(`.${myHandle}`)));
+    };
+
+    const matchesTab = (byHandle) => {
+      if (activeTabHandle === "all") return true;
+      return cleanHandle(byHandle) === cleanHandle(activeTabHandle);
+    };
+
+    (STATE.sites || []).forEach(site => {
+      const siteTs = rowTimestamp(site.created, site.createdTs);
+      if (matchesTeam(site.byId, site.byHandle) && matchesTab(site.byHandle) && passesDateFilter(siteTs)) {
         rows.push({
           id: site.id,
-          locationName: site.name,
-          fullAddress,
-          lat: Number(site.lat).toFixed(6),
-          lng: Number(site.lng).toFixed(6),
-          pinLink: pinShareUrl(site.id),
-          imageLink: site.photo || "",
-          thumb: site.photo || "",
-          handle: handleName ? `@${cleanHandle(handleName)}` : site.by,
-          stage: "Initial Pin",
-          condition: cond,
-          time: site.created || (createdTs ? new Date(createdTs).toLocaleString() : "—"),
-          timestampMs: createdTs || 0,
-          daysStatus: formatDaysStatus(cond, createdTs)
+          siteId: site.id,
+          siteName: site.name,
+          area: site.area || "",
+          type: "Pin Created",
+          status: site.status,
+          by: site.by || "",
+          byHandle: cleanHandle(site.byHandle),
+          time: site.created || "",
+          ts: siteTs,
+          photo: site.photo || ""
         });
       }
 
       (site.history || []).forEach(h => {
-        if (h.byId && allowedUserIds.has(h.byId)) {
-          const handleName = STATE.profilesMap[h.byId]?.handle || h.byHandle;
-          const updTs = h.created || (h.time ? Date.parse(h.time) : null);
-          const cond = h.condition || (h.type === "cleanup" ? "cleaned" : "reported");
-          rows.push({
-            id: h.id || site.id,
-            locationName: site.name,
-            fullAddress,
-            lat: Number(site.lat).toFixed(6),
-            lng: Number(site.lng).toFixed(6),
-            pinLink: pinShareUrl(site.id),
-            imageLink: h.photo || h.stages?.after || "",
-            thumb: h.photo || h.stages?.after || "",
-            handle: handleName ? `@${cleanHandle(handleName)}` : h.by,
-            stage:
-              h.type === "cleanup"
-                ? h.stage === "before"
-                  ? "Cleanup: Before"
-                  : h.stage === "mid"
-                    ? "Cleanup: Mid"
-                    : "Before/Mid/After"
-                : h.condition === "cleaned"
-                  ? "Cleaned"
-                  : "Not cleaned",
-            condition: cond,
-            time: h.time || (updTs ? new Date(updTs).toLocaleString() : "—"),
-            timestampMs: updTs || 0,
-            daysStatus: formatDaysStatus(cond, updTs)
+        if (h.type === "cleanup" && h.stageItems) {
+          ["before", "mid", "after"].forEach(stage => {
+            const item = h.stageItems[stage];
+            if (!item) return;
+            const ts = rowTimestamp(item.time, item.created);
+            if (matchesTeam(item.byId, item.byHandle) && matchesTab(item.byHandle) && passesDateFilter(ts)) {
+              rows.push({
+                id: `${h.id}-${stage}`,
+                siteId: site.id,
+                siteName: site.name,
+                area: site.area || "",
+                type: `Cleanup (${stage})`,
+                status: stage === "after" ? "cleaned" : "in progress",
+                by: item.by || "",
+                byHandle: cleanHandle(item.byHandle),
+                time: item.time || "",
+                ts,
+                photo: item.photo || ""
+              });
+            }
           });
+        } else {
+          const ts = rowTimestamp(h.time, h.created);
+          if (matchesTeam(h.byId, h.byHandle) && matchesTab(h.byHandle) && passesDateFilter(ts)) {
+            rows.push({
+              id: h.id,
+              siteId: site.id,
+              siteName: site.name,
+              area: site.area || "",
+              type: "Status Update",
+              status: h.condition || "",
+              by: h.by || "",
+              byHandle: cleanHandle(h.byHandle),
+              time: h.time || "",
+              ts,
+              photo: h.photo || ""
+            });
+          }
         }
       });
     });
 
-    return rows.sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0));
-  };
+    return rows.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  }
 
-  CM.getSelectedContributionRows = function getSelectedContributionRows() {
-    if (!STATE.currentUser) return [];
-    const allRows = CM.collectUserContributionRows();
-    const indices = Array.from(document.querySelectorAll(".contrib-check:checked")).map(el =>
-      Number(el.dataset.idx)
+  function getSelectedRowsForExport() {
+    const checkedIds = new Set(
+      Array.from(document.querySelectorAll(".contrib-row-check:checked")).map(cb => cb.dataset.rowId)
     );
-    return indices.map(i => allRows[i]).filter(Boolean);
-  };
-
-  function csvCell(val) {
-    return `"${String(val ?? "").replace(/"/g, '""')}"`;
+    if (checkedIds.size > 0) {
+      return lastFilteredRows.filter(r => checkedIds.has(r.id));
+    }
+    return lastFilteredRows;
   }
 
-  function runJsonExport() {
-    if (!STATE.currentUser) return toast("Sign in under Your Profile first.");
-    const picked = CM.getSelectedContributionRows();
-    if (!picked.length) return toast("Select at least one row to download.");
-    const payload = {
-      documentType: "CONTRACT_NOTE_AUDIT_STATEMENT",
-      contractNoteRef: generateContractNoteRef(),
-      organization: COMPANY_INFO,
-      contributor: getContributorInfo(),
-      exportedAt: new Date().toISOString(),
-      totalRecords: picked.length,
-      contributions: picked
+  function buildReportMetadata() {
+    const org = getOrgProfile();
+    const workers = getTeamWorkers();
+    const isSingleWorker = activeTabHandle !== "all";
+
+    const selectedWorkers = isSingleWorker
+      ? workers.filter(w => cleanHandle(w.handle) === cleanHandle(activeTabHandle))
+      : workers;
+
+    return {
+      generatedAt: new Date().toLocaleString(),
+      dateRange: filterFromDate || filterToDate
+        ? `${filterFromDate || "Start"} to ${filterToDate || "Present"}`
+        : "All dates",
+      organisation: {
+        name: org.displayName || "Organisation",
+        handle: org.handle ? `@${cleanHandle(org.handle)}` : "",
+        category: org.orgCategory || org.role || "",
+        phone: org.contactPhone || "",
+        email: org.contactEmail || STATE.currentUser?.email || "",
+        details: org.orgDetails || ""
+      },
+      scope: isSingleWorker ? `Worker: @${activeTabHandle}` : "Organisation (All Team Uploads)",
+      workers: selectedWorkers
     };
-    triggerDownload("cleanmap-contributions.json", JSON.stringify(payload, null, 2), "application/json");
-    toast(`Downloaded JSON (${picked.length} row${picked.length > 1 ? "s" : ""}).`);
   }
 
-  function runCsvExport() {
-    if (!STATE.currentUser) return toast("Sign in under Your Profile first.");
-    const picked = CM.getSelectedContributionRows();
-    if (!picked.length) return toast("Select at least one row to download.");
-
-    const contrib = getContributorInfo();
-    const refNo = generateContractNoteRef();
-    const metaLines = [
-      [csvCell("Document Type"), csvCell("CONTRACT NOTE — CIVIC HOTSPOT AUDIT STATEMENT")].join(","),
-      [csvCell("Contract Note Ref"), csvCell(refNo)].join(","),
-      [csvCell("Organization"), csvCell(COMPANY_INFO.companyName)].join(","),
-      [csvCell("Software"), csvCell(COMPANY_INFO.softwareName)].join(","),
-      [csvCell("Business Registration Number"), csvCell(COMPANY_INFO.registrationNumber)].join(","),
-      [csvCell("Company Address"), csvCell(COMPANY_INFO.address)].join(","),
-      [csvCell("Company Email"), csvCell(COMPANY_INFO.email)].join(","),
-      [csvCell("Company Mobile"), csvCell(COMPANY_INFO.mobile)].join(","),
-      "",
-      [csvCell("Contributor Name"), csvCell(contrib.name)].join(","),
-      [csvCell("Contributor Handle"), csvCell(contrib.handle)].join(","),
-      [csvCell("Contributor Email"), csvCell(contrib.email)].join(","),
-      [csvCell("Account Role"), csvCell(contrib.orgCategory ? `${contrib.role} (${contrib.orgCategory})` : contrib.role)].join(","),
-      [csvCell("Verification Status"), csvCell(contrib.verified)].join(","),
-      [csvCell("Exported On"), csvCell(new Date().toLocaleString())].join(","),
-      ""
-    ];
-
-    const headers = [
-      "locationName",
-      "fullAddress",
-      "lat",
-      "lng",
-      "stage",
-      "daysStatus",
-      "time",
-      "handle",
-      "pinLink",
-      "imageLink"
-    ];
-    const headerLabels = [
-      "Location Name",
-      "Full Address",
-      "Latitude",
-      "Longitude",
-      "Stage / Action",
-      "Days Since (Status)",
-      "Timestamp",
-      "Handle",
-      "Pin Link",
-      "Photo Link"
-    ];
-
-    const tableLines = [
-      headerLabels.map(csvCell).join(","),
-      ...picked.map(r => headers.map(h => csvCell(r[h])).join(","))
-    ];
-
-    const csvContent = "\uFEFF" + [...metaLines, ...tableLines].join("\n");
-    triggerDownload("cleanmap-contributions.csv", csvContent, "text/csv;charset=utf-8;");
-    toast(`Downloaded Excel/CSV (${picked.length} row${picked.length > 1 ? "s" : ""}).`);
+  function downloadBlob(content, filename, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   }
 
-  function runPdfExport() {
-    if (!STATE.currentUser) return toast("Sign in under Your Profile first.");
-    const picked = CM.getSelectedContributionRows();
-    if (!picked.length) return toast("Select at least one row to download.");
+  function exportJson() {
+    const rows = getSelectedRowsForExport();
+    if (!rows.length) return toast("No rows to export.");
+    const payload = {
+      report: buildReportMetadata(),
+      records: rows.map(r => ({
+        siteName: r.siteName,
+        area: r.area,
+        type: r.type,
+        status: r.status,
+        by: r.by,
+        byHandle: r.byHandle ? `@${r.byHandle}` : "",
+        time: r.time
+      }))
+    };
+    const slug = activeTabHandle === "all" ? "org-team" : activeTabHandle;
+    downloadBlob(JSON.stringify(payload, null, 2), `cleanmap-${slug}-report.json`, "application/json");
+    toast("JSON report downloaded.");
+  }
+
+  function exportCsv() {
+    const rows = getSelectedRowsForExport();
+    if (!rows.length) return toast("No rows to export.");
+    const meta = buildReportMetadata();
+    const escCsv = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+
+    const lines = [
+      ["Organisation", meta.organisation.name, meta.organisation.handle].map(escCsv).join(","),
+      ["Category", meta.organisation.category].map(escCsv).join(","),
+      ["Contact", meta.organisation.phone, meta.organisation.email].map(escCsv).join(","),
+      ["Address / Details", meta.organisation.details].map(escCsv).join(","),
+      ["Scope", meta.scope, "Date Range", meta.dateRange].map(escCsv).join(",")
+    ];
+
+    if (meta.workers.length) {
+      lines.push(["Workers", meta.workers.map(w => `${w.name} (@${w.handle}) ${w.email}`).join(" | ")].map(escCsv).join(","));
+    }
+
+    lines.push("");
+    lines.push(["Site Name", "Area / PIN", "Action", "Status", "Contributor", "Handle", "Date & Time"].map(escCsv).join(","));
+    rows.forEach(r => {
+      lines.push([r.siteName, r.area, r.type, r.status, r.by, r.byHandle ? `@${r.byHandle}` : "", r.time].map(escCsv).join(","));
+    });
+
+    const slug = activeTabHandle === "all" ? "org-team" : activeTabHandle;
+    downloadBlob(lines.join("\n"), `cleanmap-${slug}-report.csv`, "text/csv;charset=utf-8");
+    toast("CSV report downloaded.");
+  }
+
+  function exportPdf() {
+    const rows = getSelectedRowsForExport();
+    if (!rows.length) return toast("No rows to export.");
+    const meta = buildReportMetadata();
+
+    const workerHtml = meta.workers.length
+      ? meta.workers.map(w =>
+          `<li><b>${esc(w.name)}</b> · <code>@${esc(w.handle)}</code>${w.email ? ` · ${esc(w.email)}` : ""}</li>`
+        ).join("")
+      : `<li>No linked workers listed.</li>`;
+
+    const tableRowsHtml = rows.map(r => `
+      <tr>
+        <td>${esc(r.siteName)}${r.area ? `<br><small>${esc(r.area)}</small>` : ""}</td>
+        <td>${esc(r.type)}</td>
+        <td>${esc(r.status)}</td>
+        <td>${esc(r.by)}<br><small>@${esc(r.byHandle || "—")}</small></td>
+        <td>${esc(r.time)}</td>
+      </tr>
+    `).join("");
+
     const win = window.open("", "_blank");
-    if (!win) return toast("Allow pop-ups to print or save as PDF.");
+    if (!win) return toast("Allow pop-ups to export the PDF report.");
 
-    const contrib = getContributorInfo();
-    const refNo = generateContractNoteRef();
-    const generatedAt = new Date().toLocaleString();
-    const cleanedCount = picked.filter(r => r.condition === "cleaned").length;
-    const uncleanCount = picked.length - cleanedCount;
+    win.document.write(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>CleanMaps Progress Report - ${esc(meta.organisation.name)}</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; color: #202124; padding: 24px; max-width: 960px; margin: 0 auto; }
+    .header-box { border: 1px solid #dadce0; border-radius: 10px; padding: 14px 16px; margin-bottom: 16px; background: #f8fbf9; }
+    h1 { margin: 0 0 6px; font-size: 20px; color: #13652c; }
+    h2 { margin: 14px 0 6px; font-size: 14px; }
+    p { margin: 3px 0; font-size: 13px; }
+    ul { margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12px; }
+    th, td { border: 1px solid #dadce0; padding: 7px 8px; text-align: left; vertical-align: top; }
+    th { background: #e6f4ea; color: #13652c; }
+    @media print { button { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="header-box">
+    <h1>${esc(meta.organisation.name)} ${esc(meta.organisation.handle)}</h1>
+    ${meta.organisation.category ? `<p><b>Category:</b> ${esc(meta.organisation.category)}</p>` : ""}
+    ${meta.organisation.phone || meta.organisation.email ? `<p><b>Contact:</b> ${esc([meta.organisation.phone, meta.organisation.email].filter(Boolean).join(" · "))}</p>` : ""}
+    ${meta.organisation.details ? `<p><b>Address / Jurisdiction:</b> ${esc(meta.organisation.details)}</p>` : ""}
+    <p><b>Report Scope:</b> ${esc(meta.scope)} · <b>Date Range:</b> ${esc(meta.dateRange)} · <b>Generated:</b> ${esc(meta.generatedAt)}</p>
+    <h2>${activeTabHandle === "all" ? "Workers Included" : "Selected Worker Details"}</h2>
+    <ul>${workerHtml}</ul>
+  </div>
 
-    win.document.write(`
-      <html>
-        <head>
-          <title>Contract Note ${esc(refNo)} — ${esc(COMPANY_INFO.companyName)}</title>
-          <style>
-            * { box-sizing: border-box; }
-            body {
-              font-family: "Segoe UI", Arial, Helvetica, sans-serif;
-              padding: 16px 20px;
-              color: #111827;
-              font-size: 11px;
-              line-height: 1.38;
-              background: #fff;
-            }
-            .cn-outer {
-              border: 1.5px solid #1f2937;
-              padding: 12px 14px;
-            }
-            .cn-topbar {
-              display: flex;
-              justify-content: space-between;
-              align-items: flex-start;
-              border-bottom: 1.5px solid #1f2937;
-              padding-bottom: 8px;
-              margin-bottom: 10px;
-            }
-            .cn-title {
-              font-size: 15px;
-              font-weight: 800;
-              letter-spacing: 0.6px;
-              text-transform: uppercase;
-              color: #0f5132;
-              margin: 0 0 2px;
-            }
-            .cn-subtitle {
-              font-size: 10px;
-              color: #4b5563;
-              margin: 0;
-            }
-            .cn-doc-meta {
-              text-align: right;
-              font-size: 10px;
-              border: 1px solid #9ca3af;
-              background: #f9fafb;
-              padding: 5px 8px;
-              min-width: 215px;
-            }
-            .cn-doc-meta div { margin-bottom: 2px; }
-            .cn-doc-meta div:last-child { margin-bottom: 0; }
+  <table>
+    <thead>
+      <tr>
+        <th>Site &amp; Area</th>
+        <th>Action</th>
+        <th>Status</th>
+        <th>Uploaded By</th>
+        <th>Date &amp; Time</th>
+      </tr>
+    </thead>
+    <tbody>${tableRowsHtml}</tbody>
+  </table>
 
-            .cn-grid-2 {
-              display: flex;
-              gap: 10px;
-              margin-bottom: 10px;
-            }
-            .cn-box {
-              flex: 1;
-              border: 1px solid #9ca3af;
-              padding: 7px 9px;
-              background: #fcfcfd;
-            }
-            .cn-box-head {
-              font-size: 10px;
-              font-weight: 700;
-              text-transform: uppercase;
-              letter-spacing: 0.4px;
-              color: #0f5132;
-              border-bottom: 1px solid #d1d5db;
-              padding-bottom: 3px;
-              margin-bottom: 5px;
-            }
-            .cn-kv { margin-bottom: 2px; font-size: 10.5px; }
-            .cn-kv b { color: #1f2937; }
-
-            .cn-summary-strip {
-              display: flex;
-              justify-content: space-between;
-              border: 1px solid #9ca3af;
-              background: #eef6f1;
-              padding: 5px 9px;
-              margin-bottom: 10px;
-              font-size: 10.5px;
-              font-weight: 600;
-            }
-
-            table.cn-table {
-              width: 100%;
-              border-collapse: collapse;
-              table-layout: fixed;
-              margin-bottom: 10px;
-            }
-            table.cn-table th,
-            table.cn-table td {
-              border: 1px solid #9ca3af;
-              padding: 5px 6px;
-              font-size: 10px;
-              text-align: left;
-              vertical-align: top;
-              word-wrap: break-word;
-            }
-            table.cn-table th {
-              background: #e5e7eb;
-              color: #111827;
-              font-weight: 700;
-              text-transform: uppercase;
-              font-size: 9.5px;
-              letter-spacing: 0.3px;
-            }
-            .num-col { text-align: right !important; }
-            .cn-thumb {
-              width: 48px;
-              height: 48px;
-              object-fit: cover;
-              border: 1px solid #9ca3af;
-              display: block;
-            }
-            .muted { color: #4b5563; font-size: 9.5px; }
-            .st-clean { color: #0f5132; font-weight: 700; }
-            .st-unclean { color: #991b1b; font-weight: 700; }
-
-            .cn-footer {
-              border-top: 1px solid #9ca3af;
-              padding-top: 6px;
-              font-size: 9.5px;
-              color: #4b5563;
-              display: flex;
-              justify-content: space-between;
-              gap: 12px;
-            }
-            .cn-terms { max-width: 72%; }
-            .cn-sign { text-align: right; font-weight: 600; color: #111827; }
-
-            @media print {
-              @page { size: landscape; margin: 10mm; }
-              body { padding: 0; }
-            }
-          </style>
-        </head>
-        <body>
-          <div class="cn-outer">
-            <div class="cn-topbar">
-              <div>
-                <h1 class="cn-title">Contract Note — Civic Hotspot Audit Statement</h1>
-                <p class="cn-subtitle">System-Generated Verification &amp; Field Observation Record (${esc(COMPANY_INFO.softwareName)} Platform)</p>
-              </div>
-              <div class="cn-doc-meta">
-                <div><b>Contract Note No.:</b> ${esc(refNo)}</div>
-                <div><b>Trade / Log Date:</b> ${esc(generatedAt)}</div>
-                <div><b>Records Included:</b> ${picked.length}</div>
-              </div>
-            </div>
-
-            <div class="cn-grid-2">
-              <div class="cn-box">
-                <div class="cn-box-head">Platform &amp; Issuing Entity</div>
-                <div class="cn-kv"><b>Company:</b> ${esc(COMPANY_INFO.companyName)}</div>
-                <div class="cn-kv"><b>Software:</b> ${esc(COMPANY_INFO.softwareName)}</div>
-                <div class="cn-kv"><b>Reg. / License No.:</b> ${esc(COMPANY_INFO.registrationNumber)}</div>
-                <div class="cn-kv"><b>Address:</b> ${esc(COMPANY_INFO.address)}</div>
-                <div class="cn-kv"><b>Contact:</b> ${esc(COMPANY_INFO.email)} | ${esc(COMPANY_INFO.mobile)}</div>
-              </div>
-              <div class="cn-box">
-                <div class="cn-box-head">Contributor / Account Details</div>
-                <div class="cn-kv"><b>Contributor Name:</b> ${esc(contrib.name)}</div>
-                <div class="cn-kv"><b>Handle:</b> ${esc(contrib.handle)}</div>
-                <div class="cn-kv"><b>Account Type:</b> ${esc(contrib.orgCategory ? `${contrib.role} (${contrib.orgCategory})` : contrib.role)}</div>
-                <div class="cn-kv"><b>Verification Status:</b> ${esc(contrib.verified)}</div>
-                <div class="cn-kv"><b>Email:</b> ${esc(contrib.email)}</div>
-              </div>
-            </div>
-
-            <div class="cn-summary-strip">
-              <span>TOTAL AUDITED ENTRIES: ${picked.length}</span>
-              <span>NOT CLEANED / ACTIVE: ${uncleanCount}</span>
-              <span>CLEANED / RESOLVED: ${cleanedCount}</span>
-              <span>GEO-VERIFICATION: GPS &amp; TIMESTAMP LOGGED</span>
-            </div>
-
-            <table class="cn-table">
-              <thead>
-                <tr>
-                  <th style="width:4%" class="num-col">#</th>
-                  <th style="width:7%">Photo</th>
-                  <th style="width:31%">Location Name &amp; Mapped Address</th>
-                  <th style="width:12%">Coordinates</th>
-                  <th style="width:14%">Stage &amp; Days Status</th>
-                  <th style="width:14%">Timestamp</th>
-                  <th style="width:10%">Handle</th>
-                  <th style="width:13%">Record Ref / Link</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${picked
-                  .map(
-                    (r, idx) => `
-                  <tr>
-                    <td class="num-col">${idx + 1}</td>
-                    <td>${r.thumb ? `<img class="cn-thumb" src="${esc(r.thumb)}" alt="" />` : "—"}</td>
-                    <td>
-                      <b>${esc(r.locationName)}</b><br />
-                      <span class="muted">${esc(r.fullAddress)}</span>
-                    </td>
-                    <td class="muted">${esc(r.lat)},<br />${esc(r.lng)}</td>
-                    <td>
-                      <b>${esc(r.stage)}</b><br />
-                      <span class="${r.condition === "cleaned" ? "st-clean" : "st-unclean"}">${esc(r.daysStatus)}</span>
-                    </td>
-                    <td>${esc(r.time)}</td>
-                    <td>${esc(r.handle)}</td>
-                    <td class="muted"><a href="${esc(r.pinLink)}">${esc(r.pinLink)}</a></td>
-                  </tr>
-                `
-                  )
-                  .join("")}
-              </tbody>
-            </table>
-
-            <div class="cn-footer">
-              <div class="cn-terms">
-                <b>Note:</b> This contract note compiles timestamped GPS-tagged field entries recorded on ${esc(COMPANY_INFO.softwareName)} by ${esc(COMPANY_INFO.companyName)}. Status durations reflect elapsed time from the logged record timestamp to report generation.
-              </div>
-              <div class="cn-sign">
-                Issued via ${esc(COMPANY_INFO.softwareName)}<br />
-                ${esc(COMPANY_INFO.companyName)}
-              </div>
-            </div>
-          </div>
-          <script>window.print();<\/script>
-        </body>
-      </html>
-    `);
+  <script>window.onload = () => { window.print(); };</script>
+</body>
+</html>`);
     win.document.close();
-  }
-
-  async function runCardExport() {
-    if (!STATE.currentUser) return toast("Sign in under Your Profile first.");
-    const picked = CM.getSelectedContributionRows();
-    if (!picked.length) return toast("Select at least one row first.");
-    if (picked.length > CONFIG.MAX_CARD_ROWS) {
-      toast(`Using first ${CONFIG.MAX_CARD_ROWS} selected rows for the Social Card.`);
-    }
-    $("cardOutputWrap")?.classList.remove("hidden");
-    if (typeof CM.drawImpactCard === "function") {
-      await CM.drawImpactCard();
-    }
-  }
-
-  function syncExportControlsUI() {
-    const modeButtons = [
-      { id: "makeCardBtn", format: "card", label: "Generate Social Card" },
-      { id: "exportPdfBtn", format: "pdf", label: "Download Contract Note PDF" },
-      { id: "exportCsvBtn", format: "csv", label: "Download Excel / CSV" },
-      { id: "exportJsonBtn", format: "json", label: "Download JSON" }
-    ];
-
-    const selectedCount = CM.getSelectedContributionRows().length;
-
-    modeButtons.forEach(({ id, format }) => {
-      const btn = $(id);
-      if (!btn) return;
-      const isSelected = activeExportFormat === format;
-      btn.disabled = false;
-      btn.style.pointerEvents = "auto";
-      btn.style.opacity = "1";
-      btn.classList.toggle("primary", isSelected);
-      btn.classList.toggle("light", !isSelected);
-      btn.classList.toggle("outline", false);
-      btn.setAttribute("aria-pressed", String(isSelected));
-    });
-
-    const dlBtn = $("downloadSelectedExportBtn");
-    if (dlBtn) {
-      const activeMeta = modeButtons.find(m => m.format === activeExportFormat) || modeButtons[0];
-      dlBtn.textContent = `${activeMeta.label} (${selectedCount} selected)`;
-      dlBtn.disabled = selectedCount === 0;
-    }
-
-    const hintEl = $("exportSelectionHint");
-    if (hintEl) {
-      hintEl.textContent =
-        activeExportFormat === "card"
-          ? `Social Card uses up to ${CONFIG.MAX_CARD_ROWS} checked rows (${selectedCount} currently checked).`
-          : `All ${selectedCount} checked row${selectedCount === 1 ? "" : "s"} will be included in your ${activeExportFormat.toUpperCase()} download.`;
-    }
-  }
-
-  function ensureUnifiedExportBar() {
-    const anchorBtn = $("makeCardBtn") || $("exportPdfBtn") || $("exportCsvBtn") || $("exportJsonBtn");
-    if (!anchorBtn || $("downloadSelectedExportBtn")) return;
-
-    const parent = anchorBtn.parentElement;
-    if (!parent) return;
-
-    const bar = document.createElement("div");
-    bar.id = "unifiedExportActionWrap";
-    bar.style.cssText = "margin-top:10px;display:flex;flex-direction:column;gap:6px;width:100%";
-    bar.innerHTML = `
-      <div id="exportSelectionHint" class="sheet-hint" style="margin:0"></div>
-      <button type="button" id="downloadSelectedExportBtn" class="btn primary" style="width:100%">
-        Download Selected
-      </button>
-    `;
-    parent.insertAdjacentElement("afterend", bar);
-
-    $("downloadSelectedExportBtn").addEventListener("click", async () => {
-      if (activeExportFormat === "card") await runCardExport();
-      else if (activeExportFormat === "pdf") runPdfExport();
-      else if (activeExportFormat === "csv") runCsvExport();
-      else if (activeExportFormat === "json") runJsonExport();
-    });
-  }
-
-  function bindModeSelector(btnId, format) {
-    const oldBtn = $(btnId);
-    if (!oldBtn) return;
-    const freshBtn = oldBtn.cloneNode(true);
-    oldBtn.parentNode.replaceChild(freshBtn, oldBtn);
-
-    freshBtn.addEventListener("click", () => {
-      activeExportFormat = format;
-      if (format !== "card") {
-        $("cardOutputWrap")?.classList.add("hidden");
-      }
-      syncExportControlsUI();
-    });
   }
 
   CM.renderContributionsTable = function renderContributionsTable() {
     const container = $("contributionsTableContainer");
-    const badge = $("contribCountPill");
+    const countPill = $("contribCountPill");
     if (!container) return;
 
     if (!STATE.currentUser) {
-      if (badge) badge.textContent = "Sign in";
-      container.innerHTML = `<p class="sheet-hint">Sign in under <b>Your Profile</b> to view your contributions and export cards or reports.</p>`;
+      if (countPill) countPill.textContent = "0";
+      container.innerHTML = `<p class="sheet-hint">Sign in under <b>Your Profile</b> to view your recorded pins and updates.</p>`;
       return;
     }
 
-    const rows = CM.collectUserContributionRows();
-    if (badge) badge.textContent = `${rows.length}`;
+    const showTeamControls = isOrgAccount();
+    const workers = showTeamControls ? getTeamWorkers() : [];
+    const orgHandle = cleanHandle(getOrgProfile().handle) || "org";
 
-    if (!rows.length) {
-      container.innerHTML = `<p class="sheet-hint">No pins or updates recorded under your account yet.</p>`;
-      return;
-    }
+    lastFilteredRows = collectFilteredRows();
+    if (countPill) countPill.textContent = String(lastFilteredRows.length);
 
-    container.innerHTML = `
-      <table class="contrib-table">
-        <thead>
-          <tr>
-            <th><input type="checkbox" id="contribSelectAll" title="Select all rows" ${rows.length <= 3 ? "checked" : ""} /></th>
-            <th>Photo</th>
-            <th>Location & Address</th>
-            <th>Timestamp</th>
-            <th>Days Status</th>
-            <th>Handle</th>
-            <th>Pin</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${rows
-            .map(
-              (r, idx) => `
-            <tr>
-              <td><input type="checkbox" class="contrib-check" data-idx="${idx}" ${idx < 3 ? "checked" : ""} /></td>
-              <td>${r.thumb ? `<img class="contrib-thumb" src="${esc(r.thumb)}" alt="" />` : "—"}</td>
-              <td>
-                <b>${esc(r.locationName)}</b><br />
-                <span class="sheet-hint">${esc(r.fullAddress)}</span><br />
-                <span class="sheet-hint">${esc(r.stage)} · ${esc(r.lat)}, ${esc(r.lng)}</span>
-              </td>
-              <td><span class="sheet-hint">${esc(r.time)}</span></td>
-              <td><span style="font-size:11px;font-weight:600;color:${r.condition === "cleaned" ? "#188038" : "#d93025"}">${esc(r.daysStatus)}</span></td>
-              <td>${esc(r.handle)}</td>
-              <td><a href="${esc(r.pinLink)}" target="_blank" rel="noopener">Open</a></td>
-            </tr>
-          `
-            )
-            .join("")}
-        </tbody>
-      </table>
+    const tabsHtml = showTeamControls
+      ? `<div class="contrib-worker-tabs" role="tablist" aria-label="Filter by organisation or worker">
+          <button type="button" class="contrib-tab ${activeTabHandle === "all" ? "active" : ""}" data-tab-handle="all">
+            🏢 Org (@${esc(orgHandle)})
+          </button>
+          ${workers.map(w => `
+            <button type="button" class="contrib-tab ${cleanHandle(activeTabHandle) === cleanHandle(w.handle) ? "active" : ""}" data-tab-handle="${esc(w.handle)}">
+              @${esc(w.handle)}
+            </button>
+          `).join("")}
+        </div>`
+      : "";
+
+    const dateFilterHtml = `
+      <div class="contrib-date-bar">
+        <label>From <input type="date" id="contribDateFrom" value="${esc(filterFromDate)}" /></label>
+        <label>To <input type="date" id="contribDateTo" value="${esc(filterToDate)}" /></label>
+        <button type="button" id="contribClearDatesBtn" class="btn light">Clear</button>
+      </div>
     `;
 
-    const selectAllCb = $("contribSelectAll");
-    const rowChecks = Array.from(container.querySelectorAll(".contrib-check"));
+    const tableHtml = !lastFilteredRows.length
+      ? `<p class="sheet-hint">No uploads match this selection or date range.</p>`
+      : `<table class="contrib-table">
+          <thead>
+            <tr>
+              <th><input type="checkbox" id="contribSelectAll" /></th>
+              <th>Photo</th>
+              <th>Site &amp; Action</th>
+              <th>By (@handle)</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${lastFilteredRows.map(r => `
+              <tr>
+                <td><input type="checkbox" class="contrib-row-check" data-row-id="${esc(r.id)}" /></td>
+                <td>${r.photo ? `<img class="contrib-thumb" src="${esc(r.photo)}" alt="" />` : "—"}</td>
+                <td><b>${esc(r.siteName)}</b><br><small>${esc(r.type)} · ${esc(r.time || "")}</small></td>
+                <td>${esc(r.by || "—")}<br><code>@${esc(r.byHandle || "—")}</code></td>
+                <td>${esc(r.status || "")}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>`;
 
-    const onSelectionChanged = () => {
-      if (selectAllCb) {
-        selectAllCb.checked = rowChecks.length > 0 && rowChecks.every(c => c.checked);
-      }
-      syncExportControlsUI();
-      if (
-        activeExportFormat === "card" &&
-        typeof CM.drawImpactCard === "function" &&
-        !$("cardOutputWrap")?.classList.contains("hidden")
-      ) {
-        CM.drawImpactCard();
-      }
-    };
+    container.innerHTML = `${tabsHtml}${dateFilterHtml}${tableHtml}`;
 
-    if (selectAllCb) {
-      selectAllCb.addEventListener("change", () => {
-        rowChecks.forEach(cb => {
-          cb.checked = selectAllCb.checked;
-        });
-        onSelectionChanged();
+    container.querySelectorAll(".contrib-tab").forEach(btn => {
+      btn.addEventListener("click", () => {
+        activeTabHandle = btn.dataset.tabHandle || "all";
+        CM.renderContributionsTable();
       });
-    }
-
-    rowChecks.forEach(cb => {
-      cb.addEventListener("change", onSelectionChanged);
     });
 
-    ensureUnifiedExportBar();
-    syncExportControlsUI();
+    $("contribDateFrom")?.addEventListener("change", e => {
+      filterFromDate = e.target.value;
+      CM.renderContributionsTable();
+    });
+    $("contribDateTo")?.addEventListener("change", e => {
+      filterToDate = e.target.value;
+      CM.renderContributionsTable();
+    });
+    $("contribClearDatesBtn")?.addEventListener("click", () => {
+      filterFromDate = "";
+      filterToDate = "";
+      CM.renderContributionsTable();
+    });
+    $("contribSelectAll")?.addEventListener("change", e => {
+      container.querySelectorAll(".contrib-row-check").forEach(cb => {
+        cb.checked = e.target.checked;
+      });
+    });
   };
 
-  bindModeSelector("makeCardBtn", "card");
-  bindModeSelector("exportPdfBtn", "pdf");
-  bindModeSelector("exportCsvBtn", "csv");
-  bindModeSelector("exportJsonBtn", "json");
-  ensureUnifiedExportBar();
-  syncExportControlsUI();
+  $("exportJsonBtn")?.addEventListener("click", exportJson);
+  $("exportCsvBtn")?.addEventListener("click", exportCsv);
+  $("exportPdfBtn")?.addEventListener("click", exportPdf);
+
+  CM.getActiveContributionRows = () => lastFilteredRows;
 })();
