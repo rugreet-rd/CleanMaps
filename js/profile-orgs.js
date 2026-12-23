@@ -25,56 +25,56 @@
     return normalizeRole(role) === "individual";
   }
 
-function syncCategoryOptions(role) {
-  const sel = $("orgCategory");
-  if (!sel) return;
+  function syncCategoryOptions(role) {
+    const sel = $("orgCategory");
+    if (!sel) return;
 
-  const individual = normalizeRole(role) === "individual";
+    const individual = normalizeRole(role) === "individual";
 
-  let individualOption = sel.querySelector(
-    'option[value="Individual"]'
-  );
+    let individualOption = sel.querySelector(
+      'option[value="Individual"]'
+    );
 
-  if (individual) {
-    if (!individualOption) {
-      individualOption = document.createElement("option");
-      individualOption.value = "Individual";
-      individualOption.textContent = "Individual";
-      sel.prepend(individualOption);
+    if (individual) {
+      if (!individualOption) {
+        individualOption = document.createElement("option");
+        individualOption.value = "Individual";
+        individualOption.textContent = "Individual";
+        sel.prepend(individualOption);
+      }
+
+      // Individual accounts can select only Individual.
+      Array.from(sel.options).forEach(option => {
+        option.hidden = option.value !== "Individual";
+        option.disabled = option.value !== "Individual";
+      });
+
+      sel.value = "Individual";
+      sel.disabled = true;
+      return;
     }
 
-    // Individual accounts can select only Individual.
+    // Remove Individual completely for non-individual accounts.
+    if (individualOption) {
+      individualOption.remove();
+    }
+
     Array.from(sel.options).forEach(option => {
-      option.hidden = option.value !== "Individual";
-      option.disabled = option.value !== "Individual";
+      option.hidden = false;
+      option.disabled = false;
     });
 
-    sel.value = "Individual";
-    sel.disabled = true;
-    return;
+    sel.disabled = false;
+
+    const validCategories = [
+      "Youth Group",
+      "Organisation / NGO"
+    ];
+
+    if (!validCategories.includes(sel.value)) {
+      sel.value = "Youth Group";
+    }
   }
-
-  // Remove Individual completely for non-individual accounts.
-  if (individualOption) {
-    individualOption.remove();
-  }
-
-  Array.from(sel.options).forEach(option => {
-    option.hidden = false;
-    option.disabled = false;
-  });
-
-  sel.disabled = false;
-
-  const validCategories = [
-    "Youth Group",
-    "Organisation / NGO"
-  ];
-
-  if (!validCategories.includes(sel.value)) {
-    sel.value = "Youth Group";
-  }
-}
 
   function sanitizeUrl(raw) {
     const val = String(raw || "").trim();
@@ -165,185 +165,186 @@ function syncCategoryOptions(role) {
     }</div>`;
   };
 
-async function isContributorVerifiedInDb(data) {
-  if (!STATE.supabaseClient || !STATE.currentUser) {
-    return false;
-  }
-
-  const userId = STATE.currentUser.id;
-  const email = String(
-    data?.contact_email ||
-    data?.email ||
-    STATE.currentUser.email ||
-    ""
-  ).trim().toLowerCase();
-
-  const handle = cleanHandle(data?.handle);
-
-  const conditions = [`user_id.eq.${userId}`];
-
-  if (handle) {
-    conditions.push(`handle.eq.${handle}`);
-  }
-
-  if (email) {
-    conditions.push(`email.eq.${email}`);
-  }
-
-  const { data: rows, error } = await STATE.supabaseClient
-    .from("verified_contributors")
-    .select("user_id, handle, email, active, status")
-    .or(conditions.join(","))
-    .limit(20);
-
-  if (error) {
-    console.warn(
-      "Could not check verified contributor status:",
-      error.message
-    );
-    return false;
-  }
-
-  if (!Array.isArray(rows)) return false;
-
-  return rows.some(row => {
-    const status = String(row.status || "")
-      .trim()
-      .toLowerCase();
-
-    const active = row.active !== false;
-
-    const approved =
-      !status ||
-      status === "verified" ||
-      status === "approved";
-
-    return active && approved;
-  });
-}
-
-async function loadCurrentUserProfile() {
-  if (!STATE.supabaseClient || !STATE.currentUser) return;
-
-  const userId = STATE.currentUser.id;
-
-  const { data, error } = await STATE.supabaseClient
-    .from("profiles")
-    .select("*")
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  if (error) {
-    console.warn("Profile loading failed:", error.message);
-    return;
-  }
-
-  if (!data) return;
-
-  const role = normalizeRole(data.account_role);
-
-  // Check the verification table every time the profile loads.
-  const verifiedFromTable =
-    await isContributorVerifiedInDb(data);
-
-  // Use the category stored in profiles as the primary source.
-  let category = data.org_category || "";
-
-  if (!category) {
-    if (role === "government") {
-      category = "Municipal Corporation";
-    } else if (role === "organization") {
-      category = "Organisation / NGO";
-    } else if (role === "individual") {
-      category = "Individual";
+  async function isContributorVerifiedInDb(data) {
+    if (!STATE.supabaseClient || !STATE.currentUser) {
+      return false;
     }
+
+    const userId = STATE.currentUser.id;
+    const email = String(
+      data?.contact_email ||
+      data?.email ||
+      STATE.currentUser.email ||
+      ""
+    ).trim().toLowerCase();
+
+    const handle = cleanHandle(data?.handle);
+
+    const conditions = [`user_id.eq.${userId}`];
+
+    if (handle) {
+      conditions.push(`handle.eq.${handle}`);
+    }
+
+    if (email) {
+      conditions.push(`email.eq.${email}`);
+    }
+
+    const { data: rows, error } = await STATE.supabaseClient
+      .from("verified_contributors")
+      .select("user_id, handle, email, active, status")
+      .or(conditions.join(","))
+      .limit(20);
+
+    if (error) {
+      console.warn(
+        "Could not check verified contributor status:",
+        error.message
+      );
+      return false;
+    }
+
+    if (!Array.isArray(rows)) return false;
+
+    return rows.some(row => {
+      const status = String(row.status || "")
+        .trim()
+        .toLowerCase();
+
+      const active = row.active !== false;
+
+      const approved =
+        !status ||
+        status === "verified" ||
+        status === "approved";
+
+      return active && approved;
+    });
   }
 
-  // Do not overwrite a saved category with Youth Group.
-  STATE.profilesMap[userId] = {
-    displayName: data.display_name || "",
-    handle: cleanHandle(data.handle),
-    role,
-    orgCategory: category,
-    orgDetails: data.org_details || "",
-    contactPhone: data.contact_phone || "",
-    contactEmail: data.contact_email || data.email || "",
+  async function loadCurrentUserProfile() {
+    if (!STATE.supabaseClient || !STATE.currentUser) return;
 
-    hasSupporterBadge: Boolean(data.has_supporter_badge),
-    hasPaidSubscription: Boolean(data.has_paid_subscription),
+    const userId = STATE.currentUser.id;
 
-    socialLinks: {
-      website: data.website_url || "",
-      instagram: data.instagram_url || "",
-      facebook: data.facebook_url || "",
-      x: data.x_url || "",
-      linkedin: data.linkedin_url || ""
-    },
+    const { data, error } = await STATE.supabaseClient
+      .from("profiles")
+      .select("*")
+      .eq("user_id", userId)
+      .maybeSingle();
 
-    pendingReview: verifiedFromTable
-      ? false
-      : Boolean(data.pending_review),
+    if (error) {
+      console.warn("Profile loading failed:", error.message);
+      return;
+    }
 
-    verified: role === "individual"
-      ? true
-      : verifiedFromTable,
+    if (!data) return;
 
-    parentOrgId: data.parent_org_id || null
-  };
+    const role = normalizeRole(data.account_role);
 
-  saveJson(CONFIG.PROFILES_KEY, STATE.profilesMap);
+    // Check the verification table every time the profile loads.
+    const verifiedFromTable =
+      await isContributorVerifiedInDb(data);
 
-  return STATE.profilesMap[userId];
-}
-let verificationChannel = null;
+    // Use the category stored in profiles as the primary source.
+    let category = data.org_category || "";
 
-function startVerificationListener() {
-  if (!STATE.supabaseClient || !STATE.currentUser) return;
+    if (!category) {
+      if (role === "government") {
+        category = "Municipal Corporation";
+      } else if (role === "organization") {
+        category = "Organisation / NGO";
+      } else if (role === "individual") {
+        category = "Individual";
+      }
+    }
 
-  // Avoid creating duplicate listeners.
-  if (verificationChannel) return;
+    // Do not overwrite a saved category with Youth Group.
+    STATE.profilesMap[userId] = {
+      displayName: data.display_name || "",
+      handle: cleanHandle(data.handle),
+      role,
+      orgCategory: category,
+      orgDetails: data.org_details || "",
+      contactPhone: data.contact_phone || "",
+      contactEmail: data.contact_email || data.email || "",
 
-  verificationChannel = STATE.supabaseClient
-    .channel("cleanmaps-verification-updates")
-    .on(
-      "postgres_changes",
-      {
-        event: "*",
-        schema: "public",
-        table: "verified_contributors"
+      hasSupporterBadge: Boolean(data.has_supporter_badge),
+      hasPaidSubscription: Boolean(data.has_paid_subscription),
+
+      socialLinks: {
+        website: data.website_url || "",
+        instagram: data.instagram_url || "",
+        facebook: data.facebook_url || "",
+        x: data.x_url || "",
+        linkedin: data.linkedin_url || ""
       },
-      async () => {
-        if (!STATE.currentUser) return;
 
-        const updatedProfile = await loadCurrentUserProfile();
+      pendingReview: verifiedFromTable
+        ? false
+        : Boolean(data.pending_review),
 
-        if (!updatedProfile) return;
+      verified: role === "individual"
+        ? true
+        : verifiedFromTable,
 
-        toggleRoleSections();
+      parentOrgId: data.parent_org_id || null
+    };
 
-        const status = $("orgVerifyStatus");
+    saveJson(CONFIG.PROFILES_KEY, STATE.profilesMap);
 
-        if (status) {
-          status.textContent = updatedProfile.verified
-            ? "Verification status: Verified"
-            : updatedProfile.pendingReview
-              ? "Verification status: Pending (Document submitted)"
-              : "Verification status: Pending";
+    return STATE.profilesMap[userId];
+  }
+
+  let verificationChannel = null;
+
+  function startVerificationListener() {
+    if (!STATE.supabaseClient || !STATE.currentUser) return;
+
+    // Avoid creating duplicate listeners.
+    if (verificationChannel) return;
+
+    verificationChannel = STATE.supabaseClient
+      .channel("cleanmaps-verification-updates")
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "verified_contributors"
+        },
+        async () => {
+          if (!STATE.currentUser) return;
+
+          const updatedProfile = await loadCurrentUserProfile();
+
+          if (!updatedProfile) return;
+
+          toggleRoleSections();
+
+          const status = $("orgVerifyStatus");
+
+          if (status) {
+            status.textContent = updatedProfile.verified
+              ? "Verification status: Verified"
+              : updatedProfile.pendingReview
+                ? "Verification status: Pending (Document submitted)"
+                : "Verification status: Pending";
+          }
+
+          if (updatedProfile.verified) {
+            toast("Your CleanMaps profile has been verified.");
+          }
         }
-
-        if (updatedProfile.verified) {
-          toast("Your CleanMaps profile has been verified.");
+      )
+      .subscribe(status => {
+        if (status === "CHANNEL_ERROR") {
+          console.warn(
+            "CleanMaps verification listener encountered an error."
+          );
         }
-      }
-    )
-    .subscribe(status => {
-      if (status === "CHANNEL_ERROR") {
-        console.warn(
-          "CleanMaps verification listener encountered an error."
-        );
-      }
-    });
-}
+      });
+  }
 
   async function fetchOrgWorkers() {
     if (!STATE.supabaseClient || !STATE.currentUser) return;
@@ -475,7 +476,6 @@ function startVerificationListener() {
     box.prepend(row);
     row.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
-  
 
   // Delegated listener so touch works even if #addWorkerBtn is inside a toggled sheet
   document.addEventListener("click", e => {
@@ -486,11 +486,11 @@ function startVerificationListener() {
   });
 
   function toggleRoleSections() {
-const role = normalizeRole(
-  $("profRole")?.value || "individual"
-);
+    const role = normalizeRole(
+      $("profRole")?.value || "individual"
+    );
 
-syncCategoryOptions(role);
+    syncCategoryOptions(role);
     const isIndividual = isIndividualRole(role);
     const isOrg = role === "organization";
     const isGov = role === "government";
@@ -636,13 +636,11 @@ syncCategoryOptions(role);
 
     if (!STATE.currentUser ||
         STATE.currentUser.id !== profileUserId) return;
-startVerificationListener();
+    startVerificationListener();
     await fetchOrgWorkers();
 
     if (!STATE.currentUser ||
         STATE.currentUser.id !== profileUserId) return;
-
-syncCategoryOptions(prof.role);
 
     const prof = STATE.profilesMap[STATE.currentUser.id] || {
       displayName: STATE.currentUser.user_metadata?.full_name || "",
@@ -655,6 +653,8 @@ syncCategoryOptions(prof.role);
       socialLinks: {},
       verified: false
     };
+
+    syncCategoryOptions(prof.role);
 
     const role = normalizeRole(prof.role);
     if ($("profName")) $("profName").value = prof.displayName || "";
