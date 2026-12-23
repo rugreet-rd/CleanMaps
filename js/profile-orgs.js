@@ -125,40 +125,69 @@
     }</div>`;
   };
 
-  async function loadCurrentUserProfile() {
-    if (!STATE.supabaseClient || !STATE.currentUser) return;
-    const { data } = await STATE.supabaseClient
-      .from("profiles")
-      .select("*")
-      .eq("user_id", STATE.currentUser.id)
-      .maybeSingle();
+async function isContributorVerifiedInDb(data) {
+  if (data?.verified) return true;
+  if (!STATE.supabaseClient || !STATE.currentUser) return false;
 
-    if (data) {
-      const role = normalizeRole(data.account_role);
-      STATE.profilesMap[STATE.currentUser.id] = {
-        displayName: data.display_name || "",
-        handle: cleanHandle(data.handle),
-        role,
-        orgCategory: data.org_category || (role === "government" ? "Municipal Corporation" : role === "individual" ? "Individual" : "Youth Group"),
-        orgDetails: data.org_details || "",
-        contactPhone: data.contact_phone || "",
-        contactEmail: data.contact_email || data.email || "",
-        hasSupporterBadge: Boolean(data.has_supporter_badge),
-        hasPaidSubscription: Boolean(data.has_paid_subscription),
-        socialLinks: {
-          website: data.website_url || "",
-          instagram: data.instagram_url || "",
-          facebook: data.facebook_url || "",
-          x: data.x_url || "",
-          linkedin: data.linkedin_url || ""
-        },
-        pendingReview: Boolean(data.pending_review),
-        verified: role === "individual" ? true : Boolean(data.verified),
-        parentOrgId: data.parent_org_id || null
-      };
-      saveJson(CONFIG.PROFILES_KEY, STATE.profilesMap);
-    }
+  const userId = STATE.currentUser.id;
+  const email = (data?.email || STATE.currentUser.email || "").trim().toLowerCase();
+  const handle = cleanHandle(data?.handle);
+
+  const { data: rows, error } = await STATE.supabaseClient
+    .from("verified_contributors")
+    .select("user_id, handle, email, active, status")
+    .or([
+      `user_id.eq.${userId}`,
+      handle ? `handle.eq.${handle}` : "",
+      email ? `email.eq.${email}` : ""
+    ].filter(Boolean).join(","))
+    .limit(5);
+
+  if (error || !Array.isArray(rows)) return false;
+
+  return rows.some(r => {
+    const isActive = r.active !== false && (!r.status || String(r.status).toLowerCase() === "verified" || String(r.status).toLowerCase() === "approved");
+    return isActive;
+  });
+}
+
+async function loadCurrentUserProfile() {
+  if (!STATE.supabaseClient || !STATE.currentUser) return;
+  const { data } = await STATE.supabaseClient
+    .from("profiles")
+    .select("*")
+    .eq("user_id", STATE.currentUser.id)
+    .maybeSingle();
+
+  if (data) {
+    const role = normalizeRole(data.account_role);
+    const verifiedFromTable = await isContributorVerifiedInDb(data);
+
+    STATE.profilesMap[STATE.currentUser.id] = {
+      displayName: data.display_name || "",
+      handle: cleanHandle(data.handle),
+      role,
+      orgCategory: data.org_category || (role === "government" ? "Municipal Corporation" : role === "individual" ? "Individual" : "Youth Group"),
+      orgDetails: data.org_details || "",
+      contactPhone: data.contact_phone || "",
+      contactEmail: data.contact_email || data.email || "",
+      hasSupporterBadge: Boolean(data.has_supporter_badge),
+      hasPaidSubscription: Boolean(data.has_paid_subscription),
+      socialLinks: {
+        website: data.website_url || "",
+        instagram: data.instagram_url || "",
+        facebook: data.facebook_url || "",
+        x: data.x_url || "",
+        linkedin: data.linkedin_url || ""
+      },
+      pendingReview: verifiedFromTable ? false : Boolean(data.pending_review),
+      verified: role === "individual" ? true : verifiedFromTable,
+      parentOrgId: data.parent_org_id || null
+    };
+    saveJson(CONFIG.PROFILES_KEY, STATE.profilesMap);
   }
+}
+
 
   async function fetchOrgWorkers() {
     if (!STATE.supabaseClient || !STATE.currentUser) return;
@@ -290,6 +319,7 @@
     box.prepend(row);
     row.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
+  
 
   // Delegated listener so touch works even if #addWorkerBtn is inside a toggled sheet
   document.addEventListener("click", e => {
