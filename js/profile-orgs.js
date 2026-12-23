@@ -8,8 +8,7 @@
     "Municipal Corporation",
     "Municipality",
     "Nagar Panchayat",
-    "Grama Panchayat",
-    "Other Govt. Department"
+    "Grama Panchayat"
   ]);
 
   const ORG_CATEGORIES = new Set([
@@ -24,6 +23,17 @@
 
   function isIndividualRole(role) {
     return normalizeRole(role) === "individual";
+  }
+
+  function ensureIndividualCategoryOption() {
+    const sel = $("orgCategory");
+    if (!sel) return;
+    if (!sel.querySelector('option[value="Individual"]')) {
+      const opt = document.createElement("option");
+      opt.value = "Individual";
+      opt.textContent = "Individual";
+      sel.prepend(opt);
+    }
   }
 
   function sanitizeUrl(raw) {
@@ -129,9 +139,7 @@
         displayName: data.display_name || "",
         handle: cleanHandle(data.handle),
         role,
-        orgCategory: role === "individual" || role === "worker"
-          ? null
-          : (data.org_category || (role === "government" ? "Municipal Corporation" : "Youth Group")),
+        orgCategory: data.org_category || (role === "government" ? "Municipal Corporation" : role === "individual" ? "Individual" : "Youth Group"),
         orgDetails: data.org_details || "",
         contactPhone: data.contact_phone || "",
         contactEmail: data.contact_email || data.email || "",
@@ -154,7 +162,6 @@
 
   async function fetchOrgWorkers() {
     if (!STATE.supabaseClient || !STATE.currentUser) return;
-    const existingById = new Map((STATE.orgWorkersList || []).map(w => [w.id, w]));
     const { data } = await STATE.supabaseClient
       .from("organization_workers")
       .select("*")
@@ -162,20 +169,16 @@
       .order("created_at", { ascending: true });
 
     if (data) {
-      STATE.orgWorkersList = data.map(w => {
-        const prev = existingById.get(w.id);
-        return {
-          id: w.id,
-          orgUserId: w.org_user_id,
-          orgHandle: w.org_handle,
-          workerName: w.worker_name,
-          subPrefix: w.sub_prefix,
-          fullSubHandle: w.full_sub_handle,
-          workerEmail: w.worker_email,
-          workerPassword: w.plain_password || w.worker_password || prev?.workerPassword || "",
-          linkedUserId: w.linked_user_id
-        };
-      });
+      STATE.orgWorkersList = data.map(w => ({
+        id: w.id,
+        orgUserId: w.org_user_id,
+        orgHandle: w.org_handle,
+        workerName: w.worker_name,
+        subPrefix: w.sub_prefix,
+        fullSubHandle: w.full_sub_handle,
+        workerEmail: w.worker_email,
+        linkedUserId: w.linked_user_id
+      }));
       saveJson(CONFIG.ORG_WORKERS_KEY, STATE.orgWorkersList);
     }
   }
@@ -187,31 +190,14 @@
     if (!box) return;
     box.innerHTML = "";
 
-    const workers = (STATE.orgWorkersList || []).filter(w => cleanHandle(w.orgHandle) === suffix);
+    const workers = STATE.orgWorkersList.filter(w => cleanHandle(w.orgHandle) === suffix);
     workers.forEach(w => {
-      const hasPass = Boolean(w.workerPassword);
       const item = document.createElement("div");
       item.className = "worker-card";
       item.innerHTML = `
         <div><b>@${esc(w.subPrefix)}.${esc(suffix)}</b> · ${esc(w.workerName)} (${esc(w.workerEmail)})</div>
         <div class="sheet-hint" style="margin:0">Status: ${w.linkedUserId ? "Verified & linked" : "Pending worker login"}</div>
-        <div class="worker-pass-row" style="display:flex;align-items:center;gap:8px;margin-top:4px;flex-wrap:wrap;">
-          <span class="sheet-hint" style="margin:0;">Password: <code class="wk-pass-value">${hasPass ? "••••••••" : "Stored securely (re-save to view)"}</code></span>
-          ${hasPass ? `<button type="button" class="btn light wk-toggle-pass-btn" style="padding:4px 10px;font-size:11px;touch-action:manipulation;">👁 Show</button>` : ""}
-        </div>
       `;
-
-      const toggleBtn = item.querySelector(".wk-toggle-pass-btn");
-      const valEl = item.querySelector(".wk-pass-value");
-      if (toggleBtn && valEl) {
-        let visible = false;
-        toggleBtn.addEventListener("click", () => {
-          visible = !visible;
-          valEl.textContent = visible ? w.workerPassword : "••••••••";
-          toggleBtn.textContent = visible ? "🙈 Hide" : "👁 Show";
-        });
-      }
-
       box.appendChild(item);
     });
   }
@@ -237,23 +223,12 @@
       <input type="text" class="wk-in-name" placeholder="Worker name (e.g. Santhosh)" />
       <div class="subhandle-preview">@<input type="text" class="wk-in-prefix" placeholder="santhosh" /><span>.${esc(orgHandle)}</span></div>
       <input type="email" class="wk-in-email" placeholder="Worker Google email" />
-      <div style="display:flex;align-items:center;gap:6px;">
-        <input type="password" class="wk-in-pass" placeholder="Worker password" style="flex:1;margin-top:0;" />
-        <button type="button" class="btn light wk-new-pass-toggle" style="padding:8px 10px;white-space:nowrap;touch-action:manipulation;">👁 Show</button>
-      </div>
+      <input type="password" class="wk-in-pass" placeholder="Worker password" />
       <div class="sheet-actions">
         <button type="button" class="btn light wk-cancel-btn">Cancel</button>
         <button type="button" class="btn primary wk-save-btn">Save Worker</button>
       </div>
     `;
-
-    const passInput = row.querySelector(".wk-in-pass");
-    const newToggleBtn = row.querySelector(".wk-new-pass-toggle");
-    newToggleBtn?.addEventListener("click", () => {
-      const showing = passInput.type === "text";
-      passInput.type = showing ? "password" : "text";
-      newToggleBtn.textContent = showing ? "👁 Show" : "🙈 Hide";
-    });
 
     row.querySelector(".wk-cancel-btn")?.addEventListener("click", () => row.remove());
 
@@ -261,7 +236,7 @@
       const wName = row.querySelector(".wk-in-name").value.trim();
       const wPrefix = cleanHandle(row.querySelector(".wk-in-prefix").value);
       const wEmail = row.querySelector(".wk-in-email").value.trim().toLowerCase();
-      const wPass = passInput.value;
+      const wPass = row.querySelector(".wk-in-pass").value;
 
       if (!wName || !wPrefix || !wEmail || !wPass) {
         return toast("Fill worker name, sub-handle, email, and password.");
@@ -292,33 +267,9 @@
           p_plain_password: wPass
         });
         if (error) return toast(error.message);
-
-        // Save password locally so the organisation can view it if forgotten
-        STATE.orgWorkersList = STATE.orgWorkersList || [];
-        const fullSub = cleanHandle(data?.full_handle || `${wPrefix}.${orgHandle}`);
-        const existingIdx = STATE.orgWorkersList.findIndex(w => cleanHandle(w.fullSubHandle) === fullSub);
-        const record = {
-          id: data?.id || `WK-${Date.now()}`,
-          orgUserId: STATE.currentUser.id,
-          orgHandle,
-          workerName: wName,
-          subPrefix: wPrefix,
-          fullSubHandle: fullSub,
-          workerEmail: wEmail,
-          workerPassword: wPass,
-          linkedUserId: data?.linked_user_id || null
-        };
-        if (existingIdx >= 0) {
-          STATE.orgWorkersList[existingIdx] = record;
-        } else {
-          STATE.orgWorkersList.push(record);
-        }
-        saveJson(CONFIG.ORG_WORKERS_KEY, STATE.orgWorkersList);
-
         await fetchOrgWorkers();
-        toast(`Added @${fullSub}`);
+        toast(`Added @${data?.full_handle || `${wPrefix}.${orgHandle}`}`);
       } else {
-        STATE.orgWorkersList = STATE.orgWorkersList || [];
         STATE.orgWorkersList.push({
           id: `WK-${Date.now()}`,
           orgUserId: STATE.currentUser.id,
@@ -327,7 +278,6 @@
           subPrefix: wPrefix,
           fullSubHandle: `${wPrefix}.${orgHandle}`,
           workerEmail: wEmail,
-          workerPassword: wPass,
           linkedUserId: null
         });
         saveJson(CONFIG.ORG_WORKERS_KEY, STATE.orgWorkersList);
@@ -350,20 +300,29 @@
   });
 
   function toggleRoleSections() {
+    ensureIndividualCategoryOption();
     const role = normalizeRole($("profRole")?.value || "individual");
-    const isIndividual = role === "individual";
+    const isIndividual = isIndividualRole(role);
     const isOrg = role === "organization";
     const isGov = role === "government";
     const isWorker = role === "worker";
     const isEntity = isOrg || isGov;
 
-    // Auto-select Individual in its category dropdown when account type is Individual
-    if ($("indCategory") && isIndividual) {
-      $("indCategory").value = "Individual";
+    // Show category dropdown for individual & org; lock to "Individual" when individual is chosen
+    $("orgRoleBox")?.classList.toggle("hidden", !(isIndividual || isOrg));
+    const orgCatSel = $("orgCategory");
+    if (orgCatSel) {
+      if (isIndividual) {
+        orgCatSel.value = "Individual";
+        orgCatSel.disabled = true;
+      } else if (isOrg) {
+        orgCatSel.disabled = false;
+        if (orgCatSel.value === "Individual") {
+          orgCatSel.value = "Youth Group";
+        }
+      }
     }
 
-    $("indRoleBox")?.classList.toggle("hidden", !isIndividual);
-    $("orgRoleBox")?.classList.toggle("hidden", !isOrg);
     $("govRoleBox")?.classList.toggle("hidden", !isGov);
     $("entityDetailsBox")?.classList.toggle("hidden", !isEntity);
     $("orgWorkersWrap")?.classList.toggle("hidden", !isEntity);
@@ -401,6 +360,37 @@
     if (typeof CM.syncCategoryPermissions === "function") CM.syncCategoryPermissions();
   }
 
+  let profileSessionPromise = null;
+
+  async function ensureProfileSession() {
+    if (STATE.currentUser) return STATE.currentUser;
+    if (!STATE.supabaseClient?.auth) return null;
+
+    if (!profileSessionPromise) {
+      profileSessionPromise = STATE.supabaseClient.auth.getSession()
+        .then(({ data, error }) => {
+          if (error) throw error;
+
+          const restoredUser = data?.session?.user || null;
+
+          if (!STATE.currentUser && restoredUser) {
+            STATE.currentUser = restoredUser;
+          }
+
+          return STATE.currentUser || restoredUser;
+        })
+        .catch(error => {
+          console.warn("Profile session restoration failed:", error);
+          return STATE.currentUser || null;
+        })
+        .finally(() => {
+          profileSessionPromise = null;
+        });
+    }
+
+    return profileSessionPromise;
+  }
+
   CM.syncProfileAuthUI = async function syncProfileAuthUI() {
     const loginBtn = $("loginBtn");
     const infoEl = $("authAccountInfo");
@@ -420,20 +410,61 @@
   };
 
   CM.prepareProfileSheet = async function prepareProfileSheet() {
-    if (!STATE.currentUser) return;
+    await ensureProfileSession();
+
+    const formEl = $("profileForm");
+    const loginBtn = $("loginBtn");
+    const infoEl = $("authAccountInfo");
+
+    if (!STATE.currentUser) {
+      formEl?.classList.add("hidden");
+
+      if (loginBtn) {
+        loginBtn.textContent = "Sign in with Google";
+      }
+
+      if (infoEl) {
+        infoEl.textContent =
+          "Sign in with Google to publish pins, post cleanup updates, and claim your @handle.";
+      }
+
+      return;
+    }
+
+    // Make the profile form visible before loading its values.
+    formEl?.classList.remove("hidden");
+
+    if (loginBtn) loginBtn.textContent = "Sign out";
+
+    if (infoEl) {
+      infoEl.textContent =
+        `Signed in as ${STATE.currentUser.email || "Google user"}`;
+    }
+
+    const profileUserId = STATE.currentUser.id;
+
     await loadCurrentUserProfile();
+
+    if (!STATE.currentUser ||
+        STATE.currentUser.id !== profileUserId) return;
+
     await fetchOrgWorkers();
+
+    if (!STATE.currentUser ||
+        STATE.currentUser.id !== profileUserId) return;
+
+    ensureIndividualCategoryOption();
 
     const prof = STATE.profilesMap[STATE.currentUser.id] || {
       displayName: STATE.currentUser.user_metadata?.full_name || "",
       handle: cleanHandle((STATE.currentUser.email || "").split("@")[0]),
       role: "individual",
-      orgCategory: null,
+      orgCategory: "Individual",
       orgDetails: "",
       contactPhone: "",
       contactEmail: STATE.currentUser.email || "",
       socialLinks: {},
-      verified: true
+      verified: false
     };
 
     const role = normalizeRole(prof.role);
@@ -443,10 +474,10 @@
 
     if (role === "government" && $("govCategory")) {
       $("govCategory").value = GOV_CATEGORIES.has(prof.orgCategory) ? prof.orgCategory : "Municipal Corporation";
-    } else if (role === "organization" && $("orgCategory")) {
+    } else if (role === "individual" && $("orgCategory")) {
+      $("orgCategory").value = "Individual";
+    } else if ($("orgCategory")) {
       $("orgCategory").value = ORG_CATEGORIES.has(prof.orgCategory) ? prof.orgCategory : "Youth Group";
-    } else if (role === "individual" && $("indCategory")) {
-      $("indCategory").value = "Individual";
     }
 
     if ($("contactPhone")) $("contactPhone").value = prof.contactPhone || "";
@@ -642,12 +673,12 @@
       return toast("Display name and @handle are required.");
     }
 
-    // Keep org_category strictly null for individual & worker accounts
-    const category =
-      newRole === "government"
-        ? ($("govCategory")?.value || "Municipal Corporation")
-        : newRole === "organization"
-          ? ($("orgCategory")?.value || "Youth Group")
+    const category = newRole === "government"
+      ? ($("govCategory")?.value || "Municipal Corporation")
+      : newRole === "organization"
+        ? ($("orgCategory")?.value || "Youth Group")
+        : newRole === "individual"
+          ? "Individual"
           : null;
 
     const phone = newRole === "individual" ? null : ($("contactPhone")?.value.trim() || null);
