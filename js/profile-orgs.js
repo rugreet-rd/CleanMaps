@@ -165,44 +165,29 @@
     }</div>`;
   };
 
-  async function isContributorVerifiedInDb(data) {
-    if (!STATE.supabaseClient || !STATE.currentUser) {
-      return false;
-    }
+async function isContributorVerifiedInDb(profileData) {
+  try {
+    const userId = profileData?.user_id || CM.supabaseUser?.id;
 
-    const userId = STATE.currentUser.id;
-    const email = String(
-      data?.contact_email ||
-      data?.email ||
-      STATE.currentUser.email ||
-      ""
-    ).trim().toLowerCase();
+    if (!userId) return false;
 
-    const handle = cleanHandle(data?.handle);
-
-    const conditions = [`user_id.eq.${userId}`];
-
-    if (handle) {
-      conditions.push(`handle.eq.${handle}`);
-    }
-
-    if (email) {
-      conditions.push(`email.eq.${email}`);
-    }
-
-    const { data: rows, error } = await STATE.supabaseClient
+    const { data, error } = await supabase
       .from("verified_contributors")
-      .select("user_id, handle, email, active, status")
-      .or(conditions.join(","))
-      .limit(20);
+      .select("user_id")
+      .eq("user_id", userId)
+      .maybeSingle();
 
     if (error) {
-      console.warn(
-        "Could not check verified contributor status:",
-        error.message
-      );
+      console.error("Verification check failed:", error);
       return false;
     }
+
+    return Boolean(data);
+  } catch (error) {
+    console.error("Verification check failed:", error);
+    return false;
+  }
+}
 
     if (!Array.isArray(rows)) return false;
 
