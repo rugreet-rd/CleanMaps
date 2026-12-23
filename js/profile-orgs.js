@@ -165,46 +165,28 @@
     }</div>`;
   };
 
-async function isContributorVerifiedInDb(profileData) {
-  try {
-    const userId = profileData?.user_id || CM.supabaseUser?.id;
+  async function isContributorVerifiedInDb(profileData) {
+    try {
+      if (!STATE.supabaseClient) return false;
+      const userId = profileData?.user_id || STATE.currentUser?.id;
+      if (!userId) return false;
 
-    if (!userId) return false;
+      const { data, error } = await STATE.supabaseClient
+        .from("verified_contributors")
+        .select("user_id")
+        .eq("user_id", userId)
+        .maybeSingle();
 
-    const { data, error } = await supabase
-      .from("verified_contributors")
-      .select("user_id")
-      .eq("user_id", userId)
-      .maybeSingle();
+      if (error) {
+        console.error("Verification check failed:", error);
+        return false;
+      }
 
-    if (error) {
+      return Boolean(data);
+    } catch (error) {
       console.error("Verification check failed:", error);
       return false;
     }
-
-    return Boolean(data);
-  } catch (error) {
-    console.error("Verification check failed:", error);
-    return false;
-  }
-}
-
-    if (!Array.isArray(rows)) return false;
-
-    return rows.some(row => {
-      const status = String(row.status || "")
-        .trim()
-        .toLowerCase();
-
-      const active = row.active !== false;
-
-      const approved =
-        !status ||
-        status === "verified" ||
-        status === "approved";
-
-      return active && approved;
-    });
   }
 
   async function loadCurrentUserProfile() {
@@ -230,6 +212,10 @@ async function isContributorVerifiedInDb(profileData) {
     // Check the verification table every time the profile loads.
     const verifiedFromTable =
       await isContributorVerifiedInDb(data);
+
+    const isVerified = role === "individual"
+      ? true
+      : Boolean(data.verified) || verifiedFromTable;
 
     // Use the category stored in profiles as the primary source.
     let category = data.org_category || "";
@@ -265,13 +251,11 @@ async function isContributorVerifiedInDb(profileData) {
         linkedin: data.linkedin_url || ""
       },
 
-      pendingReview: verifiedFromTable
+      pendingReview: isVerified
         ? false
         : Boolean(data.pending_review),
 
-      verified: role === "individual"
-        ? true
-        : verifiedFromTable,
+      verified: isVerified,
 
       parentOrgId: data.parent_org_id || null
     };
@@ -302,13 +286,11 @@ async function isContributorVerifiedInDb(profileData) {
           if (!STATE.currentUser) return;
 
           const updatedProfile = await loadCurrentUserProfile();
-
           if (!updatedProfile) return;
 
           toggleRoleSections();
 
           const status = $("orgVerifyStatus");
-
           if (status) {
             status.textContent = updatedProfile.verified
               ? "Verification status: Verified"
@@ -319,6 +301,32 @@ async function isContributorVerifiedInDb(profileData) {
 
           if (updatedProfile.verified) {
             toast("Your CleanMaps profile has been verified.");
+          }
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "profiles",
+          filter: `user_id=eq.${STATE.currentUser.id}`
+        },
+        async () => {
+          if (!STATE.currentUser) return;
+
+          const updatedProfile = await loadCurrentUserProfile();
+          if (!updatedProfile) return;
+
+          toggleRoleSections();
+
+          const status = $("orgVerifyStatus");
+          if (status) {
+            status.textContent = updatedProfile.verified
+              ? "Verification status: Verified"
+              : updatedProfile.pendingReview
+                ? "Verification status: Pending (Document submitted)"
+                : "Verification status: Pending";
           }
         }
       )
