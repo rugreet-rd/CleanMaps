@@ -18,6 +18,7 @@
 
   let activeCategoryFilter = "all";
   let highlightRafId = null;
+  let initialDeepLinkHandled = false;
 
   (function ensureStyles() {
     if (document.getElementById("cmSearchHighlightStyles")) return;
@@ -82,6 +83,27 @@
         color: #334155;
         margin-left: 6px;
       }
+      .cm-share-btn {
+        margin-left: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        border: 1px solid #0f766e;
+        background: #f0fdfa;
+        color: #0f766e;
+        border-radius: 999px;
+        padding: 4px 10px;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+        touch-action: manipulation;
+      }
+      .cm-share-btn.is-locked {
+        border-color: #cbd5e1;
+        background: #f1f5f9;
+        color: #64748b;
+      }
     `;
     document.head.appendChild(style);
   })();
@@ -104,6 +126,55 @@
     if (/^grama?\s*panchayat$/i.test(raw)) return "Grama Panchayat";
     if (/other\s*govt/i.test(raw)) return "Other Govt. Department";
     return raw;
+  }
+
+  function canShareHandle(org) {
+    if (!org) return false;
+    if (org.role === "individual") return Boolean(org.hasSupporterBadge);
+    return Boolean(org.hasPaidSubscription);
+  }
+
+  function buildShareUrl(handle) {
+    const clean = cleanHandle(handle);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("pin");
+    url.searchParams.set("handle", clean);
+    return url.toString();
+  }
+
+  async function shareOrgHandle(org) {
+    if (!canShareHandle(org)) {
+      toast(
+        org.role === "individual"
+          ? "Shareable profile link requires a Supporter badge subscription."
+          : "Shareable organisation link requires a paid subscription."
+      );
+      return;
+    }
+
+    const shareUrl = buildShareUrl(org.handle);
+    const shareTitle = `${org.name} (@${org.handle}) on CleanMaps`;
+    const shareText = `${org.name} has logged ${org.pinsCreated} pins, ${org.siteUpdates} updates, and ${org.cleanedCount} cleanups on CleanMaps.`;
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: shareTitle,
+          text: shareText,
+          url: shareUrl
+        });
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      toast(`Copied share link for @${org.handle}`);
+    } catch (_) {
+      window.prompt("Copy this CleanMaps link:", shareUrl);
+    }
   }
 
   function matchesHandleQuery(userId, rawHandle, q) {
@@ -210,7 +281,6 @@
     roots.forEach(root => {
       const elements = Array.from(root.querySelectorAll(selectors));
 
-      // Prefer innermost matching cards so we don't outline an entire wrapper around 10 updates
       const matched = elements.filter(el => {
         if (el.id === "orgsListContainer" || el.closest("#orgsSheet")) return false;
         const hasNestedMatch = elements.some(child => child !== el && el.contains(child) && isElementMatch(child, q, subHandleRegex));
@@ -271,7 +341,6 @@
     attachObservers();
   }
 
-  // Also hook CM.openSheet if present so opening a pin sheet immediately triggers highlighting
   if (typeof CM.openSheet === "function" && !CM.openSheet._cmSearchWrapped) {
     const origOpenSheet = CM.openSheet;
     const wrappedOpenSheet = function (...args) {
@@ -299,6 +368,8 @@
         handle: h,
         category: normalizeCategory(role, prof.orgCategory),
         details: prof.orgDetails || "",
+        hasSupporterBadge: Boolean(prof.hasSupporterBadge),
+        hasPaidSubscription: Boolean(prof.hasPaidSubscription),
         verified: role === "individual"
           ? Boolean(prof.hasSupporterBadge)
           : Boolean(prof.verified || STATE.verifiedMap?.[userId]),
@@ -319,6 +390,8 @@
           handle: cHandle,
           category: "Individual",
           details: "",
+          hasSupporterBadge: false,
+          hasPaidSubscription: false,
           verified: false,
           pinsCreated: 0,
           siteUpdates: 0,
@@ -336,6 +409,8 @@
             handle: uHandle,
             category: "Individual",
             details: "",
+            hasSupporterBadge: false,
+            hasPaidSubscription: false,
             verified: false,
             pinsCreated: 0,
             siteUpdates: 0,
@@ -406,9 +481,12 @@
       return;
     }
 
+    const byHandle = new Map(list.map(o => [o.handle, o]));
+
     container.innerHTML = list
-      .map(
-        org => `
+      .map(org => {
+        const shareUnlocked = canShareHandle(org);
+        return `
       <article class="org-item-card" data-select-org="${esc(org.handle)}">
         <div class="org-item-top">
           <div>
@@ -422,15 +500,29 @@
           <span class="org-handle-tag">@${esc(org.handle)}</span>
         </div>
         ${org.details ? `<p class="sheet-hint" style="margin:4px 0 0">${esc(org.details)}</p>` : ""}
-        <div class="org-metrics-row">
+        <div class="org-metrics-row" style="align-items:center;flex-wrap:wrap;">
           <span>📍 <b>${org.pinsCreated}</b> pins created</span>
           <span>🔄 <b>${org.siteUpdates}</b> updates</span>
           <span>🟢 <b>${org.cleanedCount}</b> cleaned</span>
+          <button
+            type="button"
+            class="cm-share-btn ${shareUnlocked ? "" : "is-locked"}"
+            data-share-org="${esc(org.handle)}"
+            title="${shareUnlocked ? "Share handle link" : "Requires active subscription"}"
+          >${shareUnlocked ? "🔗 Share" : "🔒 Share"}</button>
         </div>
       </article>
-    `
-      )
+    `;
+      })
       .join("");
+
+    container.querySelectorAll("[data-share-org]").forEach(btn => {
+      btn.addEventListener("click", e => {
+        e.stopPropagation();
+        const org = byHandle.get(btn.dataset.shareOrg);
+        if (org) shareOrgHandle(org);
+      });
+    });
 
     container.querySelectorAll("[data-select-org]").forEach(card => {
       card.addEventListener("click", () => {
@@ -573,6 +665,34 @@
     $("activeFilterStrip")?.classList.add("hidden");
     CM.renderMapPins();
   };
+
+  // Auto-apply ?handle=... deep links once sites are loaded
+  function tryApplyDeepLink() {
+    if (initialDeepLinkHandled) return;
+    const params = new URLSearchParams(window.location.search);
+    const rawHandle = params.get("handle") || params.get("org");
+    if (!rawHandle) {
+      initialDeepLinkHandled = true;
+      return;
+    }
+    if (!STATE.sites || !STATE.sites.length) return;
+
+    initialDeepLinkHandled = true;
+    const q = cleanHandle(rawHandle);
+    if (!q) return;
+    if ($("searchInput")) $("searchInput").value = `@${q}`;
+    CM.runUnifiedSearch(`@${q}`);
+  }
+
+  // Try immediately and poll briefly in case Supabase loads sites asynchronously
+  let deepLinkAttempts = 0;
+  const deepLinkTimer = window.setInterval(() => {
+    deepLinkAttempts += 1;
+    tryApplyDeepLink();
+    if (initialDeepLinkHandled || deepLinkAttempts >= 25) {
+      window.clearInterval(deepLinkTimer);
+    }
+  }, 400);
 
   const searchInput = $("searchInput");
   if (searchInput) {
