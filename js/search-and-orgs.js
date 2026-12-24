@@ -4,18 +4,60 @@
   const CM = window.CleanMap;
   const { $, STATE, esc, cleanHandle, toast } = CM;
 
-  // Inject lightweight highlight styles once so matched updates stand out inside any pin sheet
-  (function ensureHighlightStyles() {
+  const CATEGORY_FILTERS = [
+    { id: "all", label: "All" },
+    { id: "Individual", label: "Individual" },
+    { id: "Youth Group", label: "Youth Group" },
+    { id: "Organisation / NGO", label: "Organisation / NGO" },
+    { id: "Municipal Corporation", label: "Municipal Corporation" },
+    { id: "Municipality", label: "Municipality" },
+    { id: "Nagar Panchayat", label: "Nagar Panchayat" },
+    { id: "Grama Panchayat", label: "Grama Panchayat" },
+    { id: "Other Govt. Department", label: "Other Govt. Dept." }
+  ];
+
+  let activeCategoryFilter = "all";
+  let highlightRafId = null;
+
+  (function ensureStyles() {
     if (document.getElementById("cmSearchHighlightStyles")) return;
     const style = document.createElement("style");
     style.id = "cmSearchHighlightStyles";
     style.textContent = `
+      .cm-cat-bar {
+        display: flex;
+        flex-wrap: nowrap;
+        gap: 6px;
+        overflow-x: auto;
+        padding: 4px 2px 10px;
+        margin-bottom: 8px;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: thin;
+      }
+      .cm-cat-btn {
+        flex: 0 0 auto;
+        border: 1px solid #cbd5e1;
+        background: #f8fafc;
+        color: #1e293b;
+        border-radius: 999px;
+        padding: 6px 12px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        touch-action: manipulation;
+      }
+      .cm-cat-btn.is-active {
+        background: #0f766e;
+        border-color: #0f766e;
+        color: #ffffff;
+      }
       .cm-contrib-highlight {
-        outline: 2px solid #0ea5e9;
+        outline: 2px solid #0284c7;
         background: #f0f9ff !important;
         border-radius: 10px;
         position: relative;
-        box-shadow: 0 2px 10px rgba(14, 165, 233, 0.16);
+        box-shadow: 0 2px 10px rgba(2, 132, 199, 0.18);
       }
       .cm-contrib-pill {
         display: inline-flex;
@@ -49,12 +91,19 @@
     return role;
   }
 
-  function getRoleDisplayLabel(role, orgCategory) {
+  function normalizeCategory(role, orgCategory) {
     const r = normalizeRole(role);
-    if (r === "government") return orgCategory || "Government Body";
-    if (r === "organization") return orgCategory || "Organisation";
-    if (r === "worker") return "Worker";
-    return "Individual";
+    if (r === "individual") return "Individual";
+    const raw = String(orgCategory || "").trim();
+    if (!raw) return r === "government" ? "Other Govt. Department" : "Organisation / NGO";
+    if (/^organi[sz]ation\s*\/\s*ngo$/i.test(raw)) return "Organisation / NGO";
+    if (/^youth\s*group$/i.test(raw)) return "Youth Group";
+    if (/^municipal\s*corporation$/i.test(raw)) return "Municipal Corporation";
+    if (/^municipality$/i.test(raw)) return "Municipality";
+    if (/^nagar\s*panchayat$/i.test(raw)) return "Nagar Panchayat";
+    if (/^grama?\s*panchayat$/i.test(raw)) return "Grama Panchayat";
+    if (/other\s*govt/i.test(raw)) return "Other Govt. Department";
+    return raw;
   }
 
   function matchesHandleQuery(userId, rawHandle, q) {
@@ -67,7 +116,46 @@
     return h === cleanQ || h.endsWith("." + cleanQ);
   }
 
-  // Reusable helper so pin-detail/site-updates modules can also highlight directly if desired
+  function ensureCategoryFilterBar() {
+    const container = $("orgsListContainer");
+    if (!container || !container.parentNode) return null;
+
+    let bar = $("orgCategoryFilterBar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "orgCategoryFilterBar";
+      bar.className = "cm-cat-bar";
+      bar.setAttribute("role", "tablist");
+      bar.setAttribute("aria-label", "Filter accounts by category");
+      container.parentNode.insertBefore(bar, container);
+    }
+
+    const entities = collectOrganizations();
+    bar.innerHTML = CATEGORY_FILTERS.map(cat => {
+      const count = cat.id === "all"
+        ? entities.length
+        : entities.filter(e => e.category === cat.id).length;
+      const active = activeCategoryFilter === cat.id ? "is-active" : "";
+      return `
+        <button
+          type="button"
+          class="cm-cat-btn ${active}"
+          data-cat-filter="${esc(cat.id)}"
+          aria-pressed="${activeCategoryFilter === cat.id}"
+        >${esc(cat.label)} (${count})</button>
+      `;
+    }).join("");
+
+    bar.querySelectorAll("[data-cat-filter]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        activeCategoryFilter = btn.dataset.catFilter || "all";
+        CM.renderOrganizationsList($("orgFilterInput")?.value || "");
+      });
+    });
+
+    return bar;
+  }
+
   CM.isEntryMatchedByActiveSearch = function isEntryMatchedByActiveSearch(entry) {
     if (!entry || STATE.activeSearchType !== "handle" || !STATE.activeSearchQuery) {
       return false;
@@ -77,82 +165,130 @@
     return matchesHandleQuery(entry.byId, rawHandle, STATE.activeSearchQuery);
   };
 
-  // Highlight matching updates/work inside the opened pin detail sheet
+  function getOpenDetailRoots() {
+    const candidates = [
+      $("pinDetailSheet"),
+      $("detailSheet"),
+      $("siteDetailSheet"),
+      $("sheetOverlay")
+    ].filter(Boolean);
+
+    const visible = candidates.filter(el => {
+      if (el.classList.contains("hidden")) return false;
+      const style = window.getComputedStyle(el);
+      return style.display !== "none" && style.visibility !== "hidden";
+    });
+
+    return visible.length ? visible : [];
+  }
+
   CM.highlightActiveContributorInsidePin = function highlightActiveContributorInsidePin() {
     if (STATE.activeSearchType !== "handle" || !STATE.activeSearchQuery) return;
     const q = cleanHandle(STATE.activeSearchQuery);
     if (!q) return;
 
-    const containers = [
-      $("pinDetailSheet"),
-      $("detailHistory"),
-      $("siteHistoryList"),
-      $("pinUpdatesList")
-    ].filter(Boolean);
+    const roots = getOpenDetailRoots();
+    if (!roots.length) return;
 
-    if (!containers.length) return;
+    const escapedQ = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const subHandleRegex = new RegExp(`@[a-z0-9_.-]+\\.${escapedQ}\\b`, "i");
 
-    const candidateSelector = [
+    const selectors = [
       ".history-item",
       ".update-card",
       ".site-update-item",
       ".timeline-item",
+      ".pin-update",
+      ".creator-card",
+      ".submitted-by",
+      "article",
+      "li",
       "[data-by-handle]",
       "[data-by-id]"
     ].join(",");
 
-    containers.forEach(root => {
-      root.querySelectorAll(candidateSelector).forEach(el => {
+    roots.forEach(root => {
+      const elements = Array.from(root.querySelectorAll(selectors));
+
+      // Prefer innermost matching cards so we don't outline an entire wrapper around 10 updates
+      const matched = elements.filter(el => {
+        if (el.id === "orgsListContainer" || el.closest("#orgsSheet")) return false;
+        const hasNestedMatch = elements.some(child => child !== el && el.contains(child) && isElementMatch(child, q, subHandleRegex));
+        if (hasNestedMatch) return false;
+        return isElementMatch(el, q, subHandleRegex);
+      });
+
+      matched.forEach(el => {
         if (el.dataset.cmHighlightedFor === q) return;
-
-        const dataHandle = el.dataset.byHandle || "";
-        const dataId = el.dataset.byId || "";
-        const text = (el.textContent || "").toLowerCase();
-
-        const handleMatch =
-          matchesHandleQuery(dataId, dataHandle, q) ||
-          text.includes(`@${q}`) ||
-          new RegExp(`@[a-z0-9_.-]+\\.${q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text);
-
-        if (handleMatch) {
-          el.classList.add("cm-contrib-highlight");
-          el.dataset.cmHighlightedFor = q;
-          if (!el.querySelector(".cm-contrib-pill")) {
-            const pill = document.createElement("div");
-            pill.className = "cm-contrib-pill";
-            pill.textContent = `★ Contributed by @${q}`;
-            el.prepend(pill);
-          }
+        el.classList.add("cm-contrib-highlight");
+        el.dataset.cmHighlightedFor = q;
+        if (!el.querySelector(".cm-contrib-pill")) {
+          const pill = document.createElement("div");
+          pill.className = "cm-contrib-pill";
+          pill.textContent = `★ Contributed by @${q}`;
+          el.prepend(pill);
         }
       });
     });
   };
 
-  // Watch pin detail sheet mutations so highlights apply automatically when clicking any highlighted pin
-  const detailObserver = new MutationObserver(() => {
-    if (STATE.activeSearchType === "handle" && STATE.activeSearchQuery) {
-      CM.highlightActiveContributorInsidePin();
-    }
-  });
-  document.addEventListener("DOMContentLoaded", () => {
-    const sheet = $("pinDetailSheet") || document.body;
-    detailObserver.observe(sheet, { childList: true, subtree: true });
-  });
-  if (document.readyState !== "loading") {
-    const sheet = $("pinDetailSheet") || document.body;
-    detailObserver.observe(sheet, { childList: true, subtree: true });
+  function isElementMatch(el, q, subHandleRegex) {
+    const dataHandle = el.dataset?.byHandle || "";
+    const dataId = el.dataset?.byId || "";
+    if (matchesHandleQuery(dataId, dataHandle, q)) return true;
+
+    const text = (el.textContent || "").toLowerCase();
+    if (!text.includes("@")) return false;
+    return text.includes(`@${q}`) || subHandleRegex.test(text);
   }
 
-  // Build live list of ALL joined contributors (organisations, government bodies, and individuals)
+  function scheduleHighlightPass() {
+    if (STATE.activeSearchType !== "handle" || !STATE.activeSearchQuery) return;
+    if (highlightRafId) return;
+    highlightRafId = window.requestAnimationFrame(() => {
+      highlightRafId = null;
+      CM.highlightActiveContributorInsidePin();
+    });
+  }
+
+  const bodyObserver = new MutationObserver(() => {
+    scheduleHighlightPass();
+  });
+
+  function attachObservers() {
+    if (!document.body) return;
+    bodyObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class"]
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", attachObservers);
+  } else {
+    attachObservers();
+  }
+
+  // Also hook CM.openSheet if present so opening a pin sheet immediately triggers highlighting
+  if (typeof CM.openSheet === "function" && !CM.openSheet._cmSearchWrapped) {
+    const origOpenSheet = CM.openSheet;
+    const wrappedOpenSheet = function (...args) {
+      const res = origOpenSheet.apply(this, args);
+      scheduleHighlightPass();
+      return res;
+    };
+    wrappedOpenSheet._cmSearchWrapped = true;
+    CM.openSheet = wrappedOpenSheet;
+  }
+
   function collectOrganizations() {
     const entitiesByHandle = new Map();
 
-    // 1. Add all accounts from profilesMap (organization, government, individual)
-    Object.entries(STATE.profilesMap).forEach(([userId, prof]) => {
+    Object.entries(STATE.profilesMap || {}).forEach(([userId, prof]) => {
       const role = normalizeRole(prof.role);
-      if (role === "worker") return; // Workers roll up under their parent org/gov account
-      if (!prof.handle) return;
-
+      if (role === "worker") return;
       const h = cleanHandle(prof.handle);
       if (!h) return;
 
@@ -161,7 +297,7 @@
         role,
         name: prof.displayName || `@${h}`,
         handle: h,
-        category: getRoleDisplayLabel(role, prof.orgCategory),
+        category: normalizeCategory(role, prof.orgCategory),
         details: prof.orgDetails || "",
         verified: role === "individual"
           ? Boolean(prof.hasSupporterBadge)
@@ -173,9 +309,8 @@
       });
     });
 
-    // 2. Also include any handles present on pins/updates that aren't in profilesMap yet
-    STATE.sites.forEach(site => {
-      const cHandle = cleanHandle(STATE.profilesMap[site.byId]?.handle || site.byHandle);
+    (STATE.sites || []).forEach(site => {
+      const cHandle = cleanHandle(STATE.profilesMap?.[site.byId]?.handle || site.byHandle);
       if (cHandle && !cHandle.includes(".") && !entitiesByHandle.has(cHandle)) {
         entitiesByHandle.set(cHandle, {
           userId: site.byId || null,
@@ -192,7 +327,7 @@
         });
       }
       (site.history || []).forEach(upd => {
-        const uHandle = cleanHandle(STATE.profilesMap[upd.byId]?.handle || upd.byHandle);
+        const uHandle = cleanHandle(STATE.profilesMap?.[upd.byId]?.handle || upd.byHandle);
         if (uHandle && !uHandle.includes(".") && !entitiesByHandle.has(uHandle)) {
           entitiesByHandle.set(uHandle, {
             userId: upd.byId || null,
@@ -211,9 +346,8 @@
       });
     });
 
-    // 3. Tally pins created & site updates (including worker sub-handles @worker.org)
-    STATE.sites.forEach(site => {
-      const creatorProf = site.byId ? STATE.profilesMap[site.byId] : null;
+    (STATE.sites || []).forEach(site => {
+      const creatorProf = site.byId ? STATE.profilesMap?.[site.byId] : null;
       const rawCreatorHandle = cleanHandle(creatorProf?.handle || site.byHandle);
 
       entitiesByHandle.forEach((entity, entityHandle) => {
@@ -229,7 +363,7 @@
         }
 
         const matchingUpdates = (site.history || []).filter(upd => {
-          const updProf = upd.byId ? STATE.profilesMap[upd.byId] : null;
+          const updProf = upd.byId ? STATE.profilesMap?.[upd.byId] : null;
           const updHandle = cleanHandle(updProf?.handle || upd.byHandle);
           return (
             (upd.byId && entity.userId && (upd.byId === entity.userId || updProf?.parentOrgId === entity.userId)) ||
@@ -251,8 +385,12 @@
     const container = $("orgsListContainer");
     if (!container) return;
 
+    ensureCategoryFilterBar();
+
     const q = String(filterText || "").trim().toLowerCase().replace(/^@+/, "");
     const list = collectOrganizations().filter(org => {
+      const matchesCat = activeCategoryFilter === "all" || org.category === activeCategoryFilter;
+      if (!matchesCat) return false;
       if (!q) return true;
       return (
         org.name.toLowerCase().includes(q) ||
@@ -263,7 +401,8 @@
     });
 
     if (!list.length) {
-      container.innerHTML = `<p class="sheet-hint">No accounts matched${q ? ` "${esc(q)}"` : " yet"}.</p>`;
+      const label = activeCategoryFilter === "all" ? "accounts" : activeCategoryFilter;
+      container.innerHTML = `<p class="sheet-hint">No ${esc(label)} matched${q ? ` "${esc(q)}"` : " yet"}.</p>`;
       return;
     }
 
@@ -313,7 +452,6 @@
     $("clearSearchBtn")?.classList.remove("hidden");
     const strip = $("activeFilterStrip");
 
-    // Check if query is a 6-digit Indian PIN code (e.g. 531151, 530001)
     const pinCodeMatch = raw.match(/\b(\d{6})\b/);
     if (pinCodeMatch) {
       const pinCode = pinCodeMatch[1];
@@ -322,7 +460,7 @@
       STATE.highlightedPinIds = new Set();
       STATE.highlightedUserIds = new Set();
 
-      const matched = STATE.sites.filter(s => {
+      const matched = (STATE.sites || []).filter(s => {
         const hay = `${s.area || ""} ${s.address || ""} ${s.landmark || ""} ${s.name || ""}`;
         return hay.includes(pinCode);
       });
@@ -359,14 +497,13 @@
       return;
     }
 
-    // Otherwise treat query as @handle search (organisations, government bodies, individuals, and workers)
     const q = cleanHandle(raw);
     STATE.activeSearchQuery = q;
     STATE.activeSearchType = "handle";
     STATE.highlightedUserIds = new Set();
     STATE.highlightedPinIds = new Set();
 
-    Object.entries(STATE.profilesMap).forEach(([uidKey, p]) => {
+    Object.entries(STATE.profilesMap || {}).forEach(([uidKey, p]) => {
       const h = cleanHandle(p.handle);
       if (h === q || h.endsWith("." + q)) {
         STATE.highlightedUserIds.add(uidKey);
@@ -377,15 +514,15 @@
     let updatesLogged = 0;
     const matchedPins = [];
 
-    STATE.sites.forEach(site => {
-      const pinHandle = cleanHandle(STATE.profilesMap[site.byId]?.handle || site.byHandle);
+    (STATE.sites || []).forEach(site => {
+      const pinHandle = cleanHandle(STATE.profilesMap?.[site.byId]?.handle || site.byHandle);
       const isCreator =
         (site.byId && STATE.highlightedUserIds.has(site.byId)) ||
         pinHandle === q ||
         pinHandle.endsWith("." + q);
 
       const matchingUpdates = (site.history || []).filter(h => {
-        const updHandle = cleanHandle(STATE.profilesMap[h.byId]?.handle || h.byHandle);
+        const updHandle = cleanHandle(STATE.profilesMap?.[h.byId]?.handle || h.byHandle);
         return (
           (h.byId && STATE.highlightedUserIds.has(h.byId)) ||
           updHandle === q ||
@@ -412,7 +549,7 @@
     }
 
     CM.renderMapPins();
-    CM.highlightActiveContributorInsidePin();
+    scheduleHighlightPass();
 
     if (matchedPins.length) {
       CM.panToCoords(matchedPins[0].lat, matchedPins[0].lng, 14);
@@ -437,7 +574,6 @@
     CM.renderMapPins();
   };
 
-  // Wire search input, clear button, and Directory/Organizations button
   const searchInput = $("searchInput");
   if (searchInput) {
     searchInput.addEventListener("keydown", e => {
@@ -458,6 +594,7 @@
   $("clearSearchBtn")?.addEventListener("click", CM.clearUnifiedSearch);
 
   $("orgsBtn")?.addEventListener("click", () => {
+    activeCategoryFilter = "all";
     if ($("orgFilterInput")) $("orgFilterInput").value = "";
     CM.renderOrganizationsList("");
     CM.openSheet("orgsSheet");
