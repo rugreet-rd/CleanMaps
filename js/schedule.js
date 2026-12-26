@@ -1,15 +1,14 @@
 /* js/schedule.js
  * CleanMaps Cleanup Schedule / Pre-Booking Controller
- * - Strictly scopes every schedule to its exact site_id (no cross-pin bleed).
- * - Colors pins with an active schedule amber (#f59e0b) instead of red/green.
- * - Syncs with Supabase `cleanup_events` with local fallback.
+ * Broad site-resolution fix so clicking Schedule inside an open pin never
+ * falsely reports "Open a pin first".
  */
 (() => {
   "use strict";
 
   const CM = window.CleanMap || {};
-  const { STATE } = CM;
-  const sb = () => (STATE && STATE.supabaseClient) || CM.supabase || window.supabaseClient || null;
+  const STATE = CM.STATE || (window.CleanMap && window.CleanMap.STATE) || {};
+  const sb = () => STATE.supabaseClient || CM.supabase || window.supabaseClient || null;
   const toast = msg => (typeof CM.toast === "function" ? CM.toast(msg) : alert(msg));
 
   const SCHEDULED_COLOR = "#f59e0b";
@@ -29,6 +28,7 @@
 
   const els = {
     siteDetailSheet: document.getElementById("siteDetailSheet"),
+    siteDetailsBody: document.getElementById("siteDetailsBody"),
     detailTitle: document.getElementById("detailTitle"),
     scheduledBanner: document.getElementById("scheduledBanner"),
     scheduledBannerText: document.getElementById("scheduledBannerText"),
@@ -52,15 +52,114 @@
 
   let activeSiteId = null;
   let activeSiteMeta = null;
-  let allSchedules = new Map(); // exact String(site_id) -> schedule object
+  let allSchedules = new Map();
   let userGps = null;
 
   const LOCAL_KEY = "cleanmap_schedules_v1";
 
   function siteIdOf(site) {
     if (!site) return "";
-    const raw = site.id ?? site.site_id ?? site.uuid ?? "";
+    if (typeof site === "string" || typeof site === "number") return String(site).trim();
+    const raw = site.id ?? site.site_id ?? site.uuid ?? site.siteId ?? "";
     return String(raw).trim();
+  }
+
+  function findSiteInStateById(id) {
+    const target = String(id || "").trim();
+    if (!target) return null;
+    const pools = [STATE.sites, CM.sites, window.sites];
+    for (const pool of pools) {
+      if (Array.isArray(pool)) {
+        const hit = pool.find(s => siteIdOf(s) === target);
+        if (hit) return hit;
+      } else if (pool && typeof pool === "object") {
+        if (pool[target]) return pool[target];
+      }
+    }
+    return null;
+  }
+
+  function findSiteInStateByTitle(title) {
+    const t = String(title || "").trim().toLowerCase();
+    if (!t || t === "site details") return null;
+    const pools = [STATE.sites, CM.sites, window.sites];
+    for (const pool of pools) {
+      if (!Array.isArray(pool)) continue;
+      const hit = pool.find(s => String(s?.name || s?.title || "").trim().toLowerCase() === t);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function resolveActiveSite() {
+    const objCandidates = [
+      CM.activeSite, CM.selectedSite, CM.currentSite,
+      STATE.activeSite, STATE.selectedSite, STATE.currentSite,
+      window.activeSite, window.selectedSite, window.currentSite
+    ];
+    for (const c of objCandidates) {
+      const id = siteIdOf(c);
+      if (id) {
+        activeSiteId = id;
+        activeSiteMeta = typeof c === "object" ? c : (findSiteInStateById(id) || { id });
+        return { id, site: activeSiteMeta };
+      }
+    }
+
+    const idCandidates = [
+      CM.activeSiteId, CM.selectedSiteId, CM.currentSiteId,
+      STATE.activeSiteId, STATE.selectedSiteId, STATE.currentSiteId, STATE.editingSiteId,
+      window.activeSiteId, window.selectedSiteId
+    ];
+    for (const rawId of idCandidates) {
+      const id = String(rawId || "").trim();
+      if (id) {
+        activeSiteId = id;
+        activeSiteMeta = findSiteInStateById(id) || { id };
+        return { id, site: activeSiteMeta };
+      }
+    }
+
+    // Check DOM data-* attributes inside #siteDetailSheet
+    if (els.siteDetailSheet) {
+      const attrNode =
+        els.siteDetailSheet.querySelector("[data-site-id], [data-siteid], [data-id]") ||
+        els.siteDetailSheet;
+      const domId = (
+        els.siteDetailSheet.dataset.siteId ||
+        attrNode?.dataset?.siteId ||
+        attrNode?.dataset?.siteid ||
+        attrNode?.getAttribute?.("data-site-id") ||
+        attrNode?.getAttribute?.("data-id") ||
+        ""
+      ).trim();
+      if (domId) {
+        activeSiteId = domId;
+        activeSiteMeta = findSiteInStateById(domId) || { id: domId };
+        return { id: domId, site: activeSiteMeta };
+      }
+    }
+
+    // Match visible pin title against loaded sites when sheet is open
+    const isSheetVisible =
+      els.siteDetailSheet &&
+      !els.siteDetailSheet.classList.contains("hidden") &&
+      getComputedStyle(els.siteDetailSheet).display !== "none";
+
+    if (isSheetVisible) {
+      const byTitle = findSiteInStateByTitle(els.detailTitle?.textContent);
+      if (byTitle) {
+        const id = siteIdOf(byTitle);
+        activeSiteId = id;
+        activeSiteMeta = byTitle;
+        return { id, site: byTitle };
+      }
+      if (activeSiteId) {
+        return { id: activeSiteId, site: activeSiteMeta || { id: activeSiteId } };
+      }
+    }
+
+    return null;
   }
 
   function escapeHtml(str) {
@@ -154,39 +253,6 @@
     );
   }
 
-  // Only resolve a real pin ID—never synthesize one from a title
-  function resolveActiveSite() {
-    const candidate =
-      CM.activeSite ||
-      CM.selectedSite ||
-      CM.currentSite ||
-      window.selectedSite ||
-      window.activeSite ||
-      (STATE && (STATE.selectedSite || STATE.activeSite)) ||
-      null;
-
-    const cid = siteIdOf(candidate);
-    if (cid) {
-      activeSiteId = cid;
-      activeSiteMeta = candidate;
-      return { id: cid, site: candidate };
-    }
-
-    const domId = (els.siteDetailSheet?.dataset?.siteId || "").trim();
-    if (domId) {
-      activeSiteId = domId;
-      return {
-        id: domId,
-        site: activeSiteMeta && siteIdOf(activeSiteMeta) === domId ? activeSiteMeta : { id: domId, name: els.detailTitle?.textContent?.trim() || "Cleanup Site" }
-      };
-    }
-
-    if (activeSiteId) {
-      return { id: activeSiteId, site: activeSiteMeta || { id: activeSiteId } };
-    }
-    return null;
-  }
-
   function haversineKm(lat1, lng1, lat2, lng2) {
     const R = 6371;
     const dLat = ((lat2 - lat1) * Math.PI) / 180;
@@ -199,7 +265,6 @@
     return 2 * R * Math.asin(Math.sqrt(a));
   }
 
-  // ---------- Marker Color (Amber for scheduled pins) ----------
   function applyScheduledMarkerColors() {
     const markersObj = CM.markers || CM.siteMarkers || STATE?.markersById || null;
     const updateOne = (id, marker) => {
@@ -217,18 +282,12 @@
       if (el) el.classList.toggle("pin-scheduled", isScheduled);
     };
 
-    if (markersObj instanceof Map) {
-      markersObj.forEach((m, id) => updateOne(id, m));
-    } else if (markersObj && typeof markersObj === "object") {
+    if (markersObj instanceof Map) markersObj.forEach((m, id) => updateOne(id, m));
+    else if (markersObj && typeof markersObj === "object") {
       Object.entries(markersObj).forEach(([id, m]) => updateOne(id, m));
-    }
-
-    if (typeof CM.refreshMapMarkers === "function") {
-      CM.refreshMapMarkers();
     }
   }
 
-  // ---------- Storage ----------
   function loadLocalSchedules() {
     try {
       const raw = localStorage.getItem(LOCAL_KEY);
@@ -281,16 +340,15 @@
     if (els.scheduledCount) els.scheduledCount.textContent = String(allSchedules.size);
   }
 
-  // ---------- Pin Sheet UI ----------
   function renderPinScheduleState(site) {
     const sid = siteIdOf(site);
     if (sid) {
       activeSiteId = sid;
-      activeSiteMeta = site;
+      activeSiteMeta = typeof site === "object" ? site : (findSiteInStateById(sid) || { id: sid });
       if (els.siteDetailSheet) els.siteDetailSheet.dataset.siteId = sid;
     }
 
-    const resolved = sid ? { id: sid, site } : resolveActiveSite();
+    const resolved = sid ? { id: sid, site: activeSiteMeta } : resolveActiveSite();
     const targetId = resolved?.id || "";
 
     if (!els.scheduledBanner || !els.scheduleCleanupBtn) return;
@@ -337,6 +395,19 @@
   window.CleanMap.refreshSchedules = fetchSchedulesFromServer;
   window.CleanMap.canManageSchedules = canManageSchedules;
 
+  // Wrap any CleanMap detail opener so activeSiteId is always captured
+  ["openSiteDetail", "showSiteDetail", "openPinDetail", "selectSite"].forEach(fnName => {
+    const orig = CM[fnName];
+    if (typeof orig === "function") {
+      CM[fnName] = function (...args) {
+        const res = orig.apply(this, args);
+        const id = siteIdOf(args[0]);
+        if (id) renderPinScheduleState(args[0]);
+        return res;
+      };
+    }
+  });
+
   if (els.siteDetailSheet && window.MutationObserver) {
     const observer = new MutationObserver(() => {
       if (!els.siteDetailSheet.classList.contains("hidden")) {
@@ -350,7 +421,6 @@
     observer.observe(els.siteDetailSheet, { attributes: true, attributeFilter: ["class"] });
   }
 
-  // ---------- Event Listeners ----------
   if (els.scheduleCleanupBtn) {
     els.scheduleCleanupBtn.addEventListener("click", () => {
       const resolved = resolveActiveSite();
@@ -493,7 +563,6 @@
     });
   }
 
-  // ---------- Upcoming Cleanups Sheet ----------
   function renderUpcomingList() {
     if (!els.upcomingListContainer) return;
     const query = (els.upcomingFilterInput?.value || "").trim().toLowerCase();
