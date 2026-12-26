@@ -226,6 +226,8 @@
     </section>
 
     <!-- SHEET C: Selected Site Details & Status / Cleanup Update Sheet -->
+
+    <!-- SHEET C: Selected Site Details & Status / Cleanup Update Sheet -->
     <section
       id="siteDetailSheet"
       class="bottom-sheet hidden"
@@ -244,21 +246,23 @@
       </div>
 
       <div class="sheet-body">
-        <!-- Scheduled Cleanup / Govt Acknowledgement Banner (Populated by js/schedule.js) -->
-        <div id="scheduledBanner" class="coord-banner hidden" style="margin-bottom:10px;">
-          <span id="scheduledBannerText"></span>
+        <!-- Highlighted Scheduled Date Banner (Very top of the sheet) -->
+        <div
+          id="scheduledBanner"
+          class="coord-banner hidden"
+          style="margin-bottom:10px; background:#fef3c7; border:1px solid #f59e0b; color:#92400e; font-weight:600;"
+        >
+          <span id="scheduledBannerText">📅 Scheduled for: —</span>
           <button type="button" id="cancelScheduleBtn" class="mini-link-btn hidden">Cancel</button>
         </div>
 
-        <div id="siteDetailsBody"></div>
-
-        <!-- Pin Actions Bar: Schedule Cleanup button inside the pin sheet -->
-        <div id="pinActionBar" class="sheet-actions" style="margin-top:10px;">
+        <!-- Single Schedule Cleanup Button at the very top above site details/updates -->
+        <div id="pinActionBar" class="sheet-actions" style="margin:0 0 12px 0;">
           <button type="button" id="scheduleCleanupBtn" class="btn outline full">📅 Schedule Cleanup</button>
         </div>
 
         <!-- Inline Schedule Cleanup Fields (Opened by #scheduleCleanupBtn, controlled by js/schedule.js) -->
-        <div id="scheduleWrap" class="inline-subform hidden">
+        <div id="scheduleWrap" class="inline-subform hidden" style="margin-bottom:12px;">
           <h3>Schedule Cleanup / Pre-Book Site</h3>
           <p class="sheet-hint">Locking a schedule prevents overlapping drives and shows residents the complaint is acknowledged.</p>
           <form id="scheduleForm" class="sheet-form">
@@ -285,6 +289,9 @@
             </div>
           </form>
         </div>
+
+        <!-- Existing site details & update buttons rendered by js/site-updates.js -->
+        <div id="siteDetailsBody"></div>
 
         <!-- Inline Single-Photo Status Update Form -->
         <div id="updateWrap" class="inline-subform hidden">
