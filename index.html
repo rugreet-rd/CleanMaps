@@ -48,13 +48,13 @@
           <span class="chip-dot dot-red"></span>
           <strong id="uncleanedCount">0</strong> Uncleaned
         </button>
-        <button type="button" class="chip chip-scheduled" data-status-filter="scheduled">
-          <span class="chip-dot dot-amber"></span>
-          <strong id="scheduledCount">0</strong> Scheduled
-        </button>
         <button type="button" class="chip chip-cleaned" data-status-filter="cleaned">
           <span class="chip-dot dot-green"></span>
           <strong id="cleanedCount">0</strong> Cleaned
+        </button>
+        <button type="button" class="chip chip-scheduled" data-status-filter="scheduled">
+          <span class="chip-dot dot-amber"></span>
+          <strong id="scheduledCount">0</strong> Scheduled
         </button>
       </div>
     </header>
@@ -252,33 +252,36 @@
 
         <div id="siteDetailsBody"></div>
 
-        <!-- Trigger button for Schedule Cleanup Form (Shown/gated by js/schedule.js) -->
-        <div id="scheduleActionRow" class="sheet-actions hidden" style="margin-top:10px;">
-          <button type="button" id="scheduleCleanupBtn" class="btn outline full">📅 Schedule Cleanup / Acknowledge</button>
+        <!-- Pin Actions Bar: Schedule Cleanup button inside the pin sheet -->
+        <div id="pinActionBar" class="sheet-actions" style="margin-top:10px;">
+          <button type="button" id="scheduleCleanupBtn" class="btn outline full">📅 Schedule Cleanup</button>
         </div>
 
-        <!-- Inline Schedule Cleanup / Pre-Booking Form (Controlled by js/schedule.js) -->
+        <!-- Inline Schedule Cleanup Fields (Opened by #scheduleCleanupBtn, controlled by js/schedule.js) -->
         <div id="scheduleWrap" class="inline-subform hidden">
           <h3>Schedule Cleanup / Pre-Book Site</h3>
-          <p class="sheet-hint">Locking a schedule prevents duplicate drives by other organisations and lets residents see progress before arrival.</p>
+          <p class="sheet-hint">Locking a schedule prevents overlapping drives and shows residents the complaint is acknowledged.</p>
           <form id="scheduleForm" class="sheet-form">
             <div class="form-row-2">
-              <label>Date &amp; Time <i>*</i>
+              <label>Cleanup date &amp; time <i>*</i>
                 <input id="scheduleDateTime" type="datetime-local" required />
               </label>
-              <label>Schedule Type <i>*</i>
+              <label>Schedule type <i>*</i>
                 <select id="scheduleType">
                   <option value="org_drive">Youth / NGO Cleanup Drive</option>
                   <option value="govt_schedule">Govt. Pickup / Team Schedule</option>
                 </select>
               </label>
             </div>
-            <label>Meeting point / note (optional)
-              <input id="scheduleNotes" maxlength="120" placeholder="e.g. Meet near water tank gate, bring gloves" />
+            <label>Team / volunteer capacity
+              <input id="scheduleVolunteers" type="number" min="1" max="500" placeholder="e.g. 25" />
+            </label>
+            <label>Meeting point / instructions
+              <input id="scheduleNotes" maxlength="140" placeholder="e.g. Near water tank gate, bring gloves &amp; sacks" />
             </label>
             <div class="sheet-actions">
               <button type="button" id="closeScheduleFormBtn" class="btn light">Cancel</button>
-              <button type="submit" id="saveScheduleBtn" class="btn primary">Confirm Schedule</button>
+              <button type="submit" id="saveScheduleBtn" class="btn primary">Save Schedule</button>
             </div>
           </form>
         </div>
