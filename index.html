@@ -15,7 +15,7 @@
     <!-- 1. Full-Screen Interactive Map Canvas -->
     <div id="map" class="map-canvas" role="application" aria-label="CleanMap interactive map"></div>
 
-    <!-- 2. Top Floating Search Bar + Organizations Button -->
+    <!-- 2. Top Floating Search Bar + Organizations & Upcoming Buttons -->
     <header class="top-overlay">
       <div class="search-pill" role="search">
         <span class="search-brand" aria-hidden="true">♻</span>
@@ -27,6 +27,9 @@
           aria-label="Search handle or PIN code"
         />
         <button id="clearSearchBtn" class="icon-clear hidden" type="button" aria-label="Clear search">✕</button>
+        <button id="upcomingBtn" class="orgs-pill-btn" type="button" title="Browse upcoming cleanup schedules">
+          📅 Upcoming
+        </button>
         <button id="orgsBtn" class="orgs-pill-btn" type="button" title="Browse joined organizations">
           🏢 Orgs
         </button>
@@ -44,6 +47,10 @@
         <button type="button" class="chip chip-uncleaned" data-status-filter="reported">
           <span class="chip-dot dot-red"></span>
           <strong id="uncleanedCount">0</strong> Uncleaned
+        </button>
+        <button type="button" class="chip chip-scheduled" data-status-filter="scheduled">
+          <span class="chip-dot dot-amber"></span>
+          <strong id="scheduledCount">0</strong> Scheduled
         </button>
         <button type="button" class="chip chip-cleaned" data-status-filter="cleaned">
           <span class="chip-dot dot-green"></span>
@@ -188,6 +195,36 @@
       </div>
     </section>
 
+    <!-- SHEET B2: Upcoming Cleanups Sheet (Controlled by js/schedule.js) -->
+    <section
+      id="upcomingSheet"
+      class="bottom-sheet hidden"
+      data-default-vh="68"
+      aria-label="Upcoming Cleanup Events"
+    >
+      <div class="sheet-drag-zone" data-drag-target="upcomingSheet">
+        <div class="drag-pill"></div>
+        <div class="sheet-header">
+          <div>
+            <span class="sheet-eyebrow">SCHEDULED DRIVES &amp; PICKUPS</span>
+            <h2>Upcoming Cleanups</h2>
+          </div>
+          <button type="button" class="sheet-close" data-close-sheet="upcomingSheet" aria-label="Close">✕</button>
+        </div>
+      </div>
+
+      <div class="sheet-body">
+        <p class="sheet-hint">Browse upcoming volunteer drives and municipal cleanup schedules. Tap <b>Near Me (GPS)</b> to see drives closest to you.</p>
+        <div class="form-row-2" style="margin-bottom:10px;">
+          <input id="upcomingFilterInput" class="sheet-search" type="search" placeholder="Filter by area or @handle…" style="margin:0;" />
+          <button id="upcomingGpsBtn" type="button" class="btn outline">◎ Near Me (GPS)</button>
+        </div>
+        <div id="upcomingListContainer" class="orgs-list">
+          <p class="sheet-hint">No upcoming cleanups scheduled yet.</p>
+        </div>
+      </div>
+    </section>
+
     <!-- SHEET C: Selected Site Details & Status / Cleanup Update Sheet -->
     <section
       id="siteDetailSheet"
@@ -207,7 +244,44 @@
       </div>
 
       <div class="sheet-body">
+        <!-- Scheduled Cleanup / Govt Acknowledgement Banner (Populated by js/schedule.js) -->
+        <div id="scheduledBanner" class="coord-banner hidden" style="margin-bottom:10px;">
+          <span id="scheduledBannerText"></span>
+          <button type="button" id="cancelScheduleBtn" class="mini-link-btn hidden">Cancel</button>
+        </div>
+
         <div id="siteDetailsBody"></div>
+
+        <!-- Trigger button for Schedule Cleanup Form (Shown/gated by js/schedule.js) -->
+        <div id="scheduleActionRow" class="sheet-actions hidden" style="margin-top:10px;">
+          <button type="button" id="scheduleCleanupBtn" class="btn outline full">📅 Schedule Cleanup / Acknowledge</button>
+        </div>
+
+        <!-- Inline Schedule Cleanup / Pre-Booking Form (Controlled by js/schedule.js) -->
+        <div id="scheduleWrap" class="inline-subform hidden">
+          <h3>Schedule Cleanup / Pre-Book Site</h3>
+          <p class="sheet-hint">Locking a schedule prevents duplicate drives by other organisations and lets residents see progress before arrival.</p>
+          <form id="scheduleForm" class="sheet-form">
+            <div class="form-row-2">
+              <label>Date &amp; Time <i>*</i>
+                <input id="scheduleDateTime" type="datetime-local" required />
+              </label>
+              <label>Schedule Type <i>*</i>
+                <select id="scheduleType">
+                  <option value="org_drive">Youth / NGO Cleanup Drive</option>
+                  <option value="govt_schedule">Govt. Pickup / Team Schedule</option>
+                </select>
+              </label>
+            </div>
+            <label>Meeting point / note (optional)
+              <input id="scheduleNotes" maxlength="120" placeholder="e.g. Meet near water tank gate, bring gloves" />
+            </label>
+            <div class="sheet-actions">
+              <button type="button" id="closeScheduleFormBtn" class="btn light">Cancel</button>
+              <button type="submit" id="saveScheduleBtn" class="btn primary">Confirm Schedule</button>
+            </div>
+          </form>
+        </div>
 
         <!-- Inline Single-Photo Status Update Form -->
         <div id="updateWrap" class="inline-subform hidden">
@@ -613,6 +687,7 @@
   <script src="js/search-and-orgs.js"></script>
   <script src="js/pin-create.js"></script>
   <script src="js/site-updates.js"></script>
+  <script src="js/schedule.js"></script>
   <script src="js/contributions.js"></script>
   <script src="js/impact-cards.js"></script>
   <script src="js/profile-orgs.js"></script>
