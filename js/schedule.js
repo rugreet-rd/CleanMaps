@@ -1,10 +1,10 @@
 /* js/schedule.js
- * CleanMaps Cleanup Schedule / Pre-Booking Controller
+ * CleanMaps Cleanup Schedule / Pre-Booking Controller (Bug-fixed)
+ * - Auto-resolves the currently opened pin even if renderPinSchedule(site)
+ *   wasn't called yet.
  * - Only `organization` and `government` accounts can book/block schedules.
  * - After booking, the Schedule button transforms into a locked Schedule Card
  *   showing date/time, org name/@handle, and message with clickable links.
- * - Uses Supabase table `cleanup_events` when available, with a safe local
- *   fallback so UI testing works immediately.
  */
 (() => {
   "use strict";
@@ -14,6 +14,8 @@
   const toast = msg => (typeof CM.toast === "function" ? CM.toast(msg) : alert(msg));
 
   const els = {
+    siteDetailSheet: document.getElementById("siteDetailSheet"),
+    detailTitle: document.getElementById("detailTitle"),
     scheduledBanner: document.getElementById("scheduledBanner"),
     scheduledBannerText: document.getElementById("scheduledBannerText"),
     cancelScheduleBtn: document.getElementById("cancelScheduleBtn"),
@@ -48,14 +50,13 @@
       .replace(/'/g, "&#39;");
   }
 
-  // Safely escapes text and turns any http(s):// or www. links into clickable <a> tags
   function linkifyMessage(text) {
     if (!text) return "";
     const escaped = escapeHtml(text);
     const urlRegex = /\b((?:https?:\/\/|www\.)[^\s<]+)/gi;
     return escaped.replace(urlRegex, raw => {
       const href = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-      return `<a href="${href}" target="_blank" rel="noopener noreferrer" style="color:#0369a1;text-decoration:underline;font-weight:600;">${raw}</a>`;
+      return `<a href="${href}" target="_blank" rel="noopener noreferrer" class="schedule-link">${raw}</a>`;
     });
   }
 
@@ -74,7 +75,50 @@
   }
 
   function getCurrentProfile() {
-    return CM.currentProfile || CM.profile || window.currentProfile || null;
+    return (
+      CM.currentProfile ||
+      CM.profile ||
+      window.currentProfile ||
+      (window.state && window.state.profile) ||
+      null
+    );
+  }
+
+  // Fallback resolver so clicking Schedule while a pin sheet is open ALWAYS finds the pin
+  function resolveActiveSite() {
+    if (activeSite && (activeSite.id || activeSite.site_id)) return activeSite;
+
+    const candidate =
+      CM.activeSite ||
+      CM.selectedSite ||
+      CM.currentSite ||
+      window.selectedSite ||
+      window.activeSite ||
+      (window.state && (window.state.selectedSite || window.state.activeSite)) ||
+      null;
+
+    if (candidate) {
+      activeSite = candidate;
+      return activeSite;
+    }
+
+    // Last-resort fallback from DOM if the detail sheet is currently open
+    const sheetOpen =
+      els.siteDetailSheet && !els.siteDetailSheet.classList.contains("hidden");
+    const domId = els.siteDetailSheet?.dataset?.siteId;
+    const domTitle = (els.detailTitle?.textContent || "").trim();
+
+    if (sheetOpen && (domId || (domTitle && domTitle !== "Site Details"))) {
+      activeSite = {
+        id: domId || `pin-${domTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+        name: domTitle || "Cleanup Site",
+        lat: null,
+        lng: null
+      };
+      return activeSite;
+    }
+
+    return null;
   }
 
   function canManageSchedules(profile) {
@@ -158,20 +202,18 @@
     }
   }
 
-  // ---------- Pin Sheet UI (Transform Button -> Locked Schedule Card) ----------
+  // ---------- Pin Sheet UI ----------
   function renderPinScheduleState(site) {
-    activeSite = site || null;
+    activeSite = site || resolveActiveSite();
     if (!els.scheduledBanner || !els.scheduleCleanupBtn) return;
 
-    // Always collapse the input form when switching pins
     if (els.scheduleWrap) els.scheduleWrap.classList.add("hidden");
 
-    const siteId = site ? String(site.id || site.site_id || "") : "";
+    const siteId = activeSite ? String(activeSite.id || activeSite.site_id || "") : "";
     const existing = siteId ? allSchedules.get(siteId) : null;
     const profile = getCurrentProfile();
 
     if (existing) {
-      // TRANSFORM: Hide the Schedule button and display the locked Schedule Card
       if (els.pinActionBar) els.pinActionBar.classList.add("hidden");
       els.scheduledBanner.classList.remove("hidden");
 
@@ -184,70 +226,72 @@
         ? ` · <span>👥 ${escapeHtml(existing.volunteer_capacity)} volunteers</span>`
         : "";
       const notesHtml = existing.notes
-        ? `<div style="margin-top:4px;font-weight:400;color:#78350f;">${linkifyMessage(existing.notes)}</div>`
+        ? `<div class="schedule-card-notes">${linkifyMessage(existing.notes)}</div>`
         : "";
 
       els.scheduledBannerText.innerHTML =
-        `<div>📅 <strong>${badgeLabel}:</strong> ${formatScheduleTime(existing.scheduled_at)}</div>` +
-        `<div style="margin-top:2px;font-size:12px;">By <strong>${orgLabel}</strong>${volHtml}</div>` +
+        `<div class="schedule-card-title">📅 <strong>${badgeLabel}:</strong> ${formatScheduleTime(existing.scheduled_at)}</div>` +
+        `<div class="schedule-card-org">By <strong>${orgLabel}</strong>${volHtml}</div>` +
         notesHtml;
 
-      // Only the booking org/govt can cancel their own schedule
       if (els.cancelScheduleBtn) {
-        if (isOwnerOfSchedule(existing, profile)) {
-          els.cancelScheduleBtn.classList.remove("hidden");
-        } else {
-          els.cancelScheduleBtn.classList.add("hidden");
-        }
+        els.cancelScheduleBtn.classList.toggle("hidden", !isOwnerOfSchedule(existing, profile));
       }
     } else {
-      // No active schedule: hide card, show Schedule button (blocked for non-orgs on click)
       els.scheduledBanner.classList.add("hidden");
       if (els.cancelScheduleBtn) els.cancelScheduleBtn.classList.add("hidden");
       if (els.pinActionBar) els.pinActionBar.classList.remove("hidden");
 
-      if (canManageSchedules(profile)) {
-        els.scheduleCleanupBtn.textContent = "📅 Schedule Cleanup";
-        els.scheduleCleanupBtn.disabled = false;
-      } else {
-        els.scheduleCleanupBtn.textContent = "📅 Schedule (Orgs & Govt only)";
-        els.scheduleCleanupBtn.disabled = false;
-      }
+      els.scheduleCleanupBtn.textContent = canManageSchedules(profile)
+        ? "📅 Schedule Cleanup"
+        : "📅 Schedule (Orgs & Govt only)";
+      els.scheduleCleanupBtn.disabled = false;
     }
   }
 
-  // Expose hook so site-updates.js / map-core.js can call it when opening any pin
   window.CleanMap = window.CleanMap || {};
   window.CleanMap.renderPinSchedule = renderPinScheduleState;
   window.CleanMap.getSiteSchedule = siteId => allSchedules.get(String(siteId)) || null;
   window.CleanMap.refreshSchedules = fetchSchedulesFromServer;
 
-  // ---------- Event Listeners: Inside Pin Sheet ----------
+  // Auto-sync whenever #siteDetailSheet becomes visible
+  if (els.siteDetailSheet && window.MutationObserver) {
+    const observer = new MutationObserver(() => {
+      if (!els.siteDetailSheet.classList.contains("hidden")) {
+        const current = resolveActiveSite();
+        if (current) renderPinScheduleState(current);
+      }
+    });
+    observer.observe(els.siteDetailSheet, { attributes: true, attributeFilter: ["class"] });
+  }
+
+  // ---------- Event Listeners ----------
   if (els.scheduleCleanupBtn) {
     els.scheduleCleanupBtn.addEventListener("click", () => {
-      if (!activeSite) {
+      const site = resolveActiveSite();
+      if (!site) {
         toast("Open a pin first to schedule a cleanup.");
         return;
       }
+
       const profile = getCurrentProfile();
       if (!canManageSchedules(profile)) {
         toast("Only verified Organisations and Government Bodies can schedule cleanups.");
         return;
       }
-      const siteId = String(activeSite.id || activeSite.site_id || "");
+
+      const siteId = String(site.id || site.site_id || "");
       if (allSchedules.has(siteId)) {
         toast("This site is already scheduled by another organisation.");
-        renderPinScheduleState(activeSite);
+        renderPinScheduleState(site);
         return;
       }
 
-      // Pre-select schedule type based on role
       if (els.scheduleType) {
         els.scheduleType.value =
           profile.role === "government" ? "govt_schedule" : "org_drive";
       }
 
-      // Set default min datetime to current local time
       if (els.scheduleDateTime) {
         const now = new Date();
         now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
@@ -267,7 +311,11 @@
   if (els.scheduleForm) {
     els.scheduleForm.addEventListener("submit", async e => {
       e.preventDefault();
-      if (!activeSite) return;
+      const site = resolveActiveSite();
+      if (!site) {
+        toast("Open a pin first to save a schedule.");
+        return;
+      }
 
       const profile = getCurrentProfile();
       if (!canManageSchedules(profile)) {
@@ -275,10 +323,10 @@
         return;
       }
 
-      const siteId = String(activeSite.id || activeSite.site_id || "");
+      const siteId = String(site.id || site.site_id || "");
       if (allSchedules.has(siteId)) {
         toast("Schedule blocked: this site was already claimed.");
-        renderPinScheduleState(activeSite);
+        renderPinScheduleState(site);
         return;
       }
 
@@ -290,9 +338,9 @@
 
       const payload = {
         site_id: siteId,
-        site_name: activeSite.name || activeSite.title || "Cleanup Site",
-        site_lat: activeSite.lat ?? activeSite.latitude ?? null,
-        site_lng: activeSite.lng ?? activeSite.longitude ?? null,
+        site_name: site.name || site.title || "Cleanup Site",
+        site_lat: site.lat ?? site.latitude ?? null,
+        site_lng: site.lng ?? site.longitude ?? null,
         org_user_id: profile.id || null,
         org_name: profile.display_name || profile.name || profile.handle || "Organisation",
         org_handle: profile.handle || "org",
@@ -329,7 +377,7 @@
       updateScheduledCount();
       els.scheduleForm.reset();
       els.scheduleWrap.classList.add("hidden");
-      renderPinScheduleState(activeSite);
+      renderPinScheduleState(site);
       renderUpcomingList();
       if (typeof CM.refreshMapMarkers === "function") CM.refreshMapMarkers();
       if (els.saveScheduleBtn) els.saveScheduleBtn.disabled = false;
@@ -339,8 +387,9 @@
 
   if (els.cancelScheduleBtn) {
     els.cancelScheduleBtn.addEventListener("click", async () => {
-      if (!activeSite) return;
-      const siteId = String(activeSite.id || activeSite.site_id || "");
+      const site = resolveActiveSite();
+      if (!site) return;
+      const siteId = String(site.id || site.site_id || "");
       const existing = allSchedules.get(siteId);
       const profile = getCurrentProfile();
 
@@ -364,7 +413,7 @@
       allSchedules.delete(siteId);
       saveLocalSchedules();
       updateScheduledCount();
-      renderPinScheduleState(activeSite);
+      renderPinScheduleState(site);
       renderUpcomingList();
       if (typeof CM.refreshMapMarkers === "function") CM.refreshMapMarkers();
       toast("Schedule cancelled. Site is open again.");
@@ -375,7 +424,6 @@
   function renderUpcomingList() {
     if (!els.upcomingListContainer) return;
     const query = (els.upcomingFilterInput?.value || "").trim().toLowerCase();
-
     let items = Array.from(allSchedules.values()).filter(s => s.status === "scheduled");
 
     if (query) {
@@ -416,19 +464,19 @@
         const typeLabel =
           s.source_type === "govt_schedule" ? "Govt. Schedule" : "Youth / NGO Drive";
         return `
-          <div class="info-card" style="margin-bottom:8px;">
-            <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
+          <div class="upcoming-card">
+            <div class="upcoming-card-head">
               <strong>${escapeHtml(s.site_name || "Cleanup Site")}</strong>
-              <span class="sub-pill active" style="font-size:11px;">${typeLabel}</span>
+              <span class="upcoming-badge">${typeLabel}</span>
             </div>
-            <div style="font-size:12px;color:#92400e;font-weight:600;margin:4px 0;">
+            <div class="upcoming-time">
               📅 ${formatScheduleTime(s.scheduled_at)}${dist ? ` · ${dist}` : ""}
             </div>
-            <div style="font-size:12px;">
+            <div class="upcoming-org">
               By <strong>${escapeHtml(s.org_name || "")}</strong> (@${escapeHtml(s.org_handle || "org")})
               ${s.volunteer_capacity ? ` · 👥 ${escapeHtml(s.volunteer_capacity)}` : ""}
             </div>
-            ${s.notes ? `<div style="font-size:12px;margin-top:4px;">${linkifyMessage(s.notes)}</div>` : ""}
+            ${s.notes ? `<div class="schedule-card-notes">${linkifyMessage(s.notes)}</div>` : ""}
           </div>
         `;
       })
@@ -440,8 +488,7 @@
       if (typeof CM.openSheet === "function") {
         CM.openSheet("upcomingSheet");
       } else {
-        const sheet = document.getElementById("upcomingSheet");
-        if (sheet) sheet.classList.remove("hidden");
+        document.getElementById("upcomingSheet")?.classList.remove("hidden");
       }
       renderUpcomingList();
     });
@@ -473,7 +520,6 @@
     });
   }
 
-  // Initial load
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", fetchSchedulesFromServer);
   } else {
