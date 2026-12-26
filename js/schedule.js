@@ -1,17 +1,28 @@
 /* js/schedule.js
- * CleanMaps Cleanup Schedule / Pre-Booking Controller (Bug-fixed)
- * - Auto-resolves the currently opened pin even if renderPinSchedule(site)
- *   wasn't called yet.
- * - Only `organization` and `government` accounts can book/block schedules.
- * - After booking, the Schedule button transforms into a locked Schedule Card
- *   showing date/time, org name/@handle, and message with clickable links.
+ * CleanMaps Cleanup Schedule / Pre-Booking Controller
+ * Aligned with js/profile-orgs.js (STATE.currentUser, STATE.profilesMap,
+ * ORG_CATEGORIES, GOV_CATEGORIES, verified status, and worker parentOrgId).
  */
 (() => {
   "use strict";
 
   const CM = window.CleanMap || {};
-  const sb = () => CM.supabase || window.supabaseClient || null;
+  const { STATE } = CM;
+  const sb = () => (STATE && STATE.supabaseClient) || CM.supabase || window.supabaseClient || null;
   const toast = msg => (typeof CM.toast === "function" ? CM.toast(msg) : alert(msg));
+
+  const GOV_CATEGORIES = new Set([
+    "Municipal Corporation",
+    "Municipality",
+    "Nagar Panchayat",
+    "Grama Panchayat",
+    "Other Govt. Department"
+  ]);
+
+  const ORG_CATEGORIES = new Set([
+    "Youth Group",
+    "Organisation / NGO"
+  ]);
 
   const els = {
     siteDetailSheet: document.getElementById("siteDetailSheet"),
@@ -74,17 +85,88 @@
     });
   }
 
+  function normalizeRole(role) {
+    if (role === "citizen" || !role) return "individual";
+    return String(role).toLowerCase();
+  }
+
+  // Returns the current user's profile from STATE.profilesMap
   function getCurrentProfile() {
-    return (
-      CM.currentProfile ||
-      CM.profile ||
-      window.currentProfile ||
-      (window.state && window.state.profile) ||
-      null
+    const userId = STATE?.currentUser?.id;
+    if (!userId || !STATE?.profilesMap) return null;
+    return STATE.profilesMap[userId] || null;
+  }
+
+  // Resolves the governing org/govt profile (follows parentOrgId for worker sub-handles)
+  function getEffectiveScheduleProfile() {
+    const userId = STATE?.currentUser?.id;
+    const prof = getCurrentProfile();
+    if (!userId || !prof) return null;
+
+    const role = normalizeRole(prof.role);
+    if (role === "worker" && prof.parentOrgId && STATE.profilesMap[prof.parentOrgId]) {
+      return {
+        userId,
+        actingProfile: prof,
+        ownerProfile: STATE.profilesMap[prof.parentOrgId],
+        ownerUserId: prof.parentOrgId
+      };
+    }
+
+    return {
+      userId,
+      actingProfile: prof,
+      ownerProfile: prof,
+      ownerUserId: userId
+    };
+  }
+
+  function isAllowedCategory(profile) {
+    if (!profile) return false;
+    const role = normalizeRole(profile.role);
+    const cat = String(profile.orgCategory || "").trim();
+
+    if (role === "organization") {
+      return ORG_CATEGORIES.has(cat);
+    }
+    if (role === "government") {
+      return GOV_CATEGORIES.has(cat);
+    }
+    return false;
+  }
+
+  // Only verified Youth Groups, Organisation / NGO, and Government Bodies can schedule
+  function canManageSchedules() {
+    const ctx = getEffectiveScheduleProfile();
+    if (!ctx) return false;
+    const owner = ctx.ownerProfile;
+    if (!owner || !owner.verified) return false;
+    return isAllowedCategory(owner);
+  }
+
+  function isGovernmentUser() {
+    if (typeof CM.isGovernmentProfile === "function") {
+      return CM.isGovernmentProfile(STATE?.currentUser?.id);
+    }
+    const ctx = getEffectiveScheduleProfile();
+    return Boolean(ctx && normalizeRole(ctx.ownerProfile?.role) === "government");
+  }
+
+  function isOwnerOfSchedule(schedule) {
+    if (!schedule) return false;
+    const ctx = getEffectiveScheduleProfile();
+    if (!ctx) return false;
+
+    if (schedule.org_user_id && ctx.ownerUserId) {
+      return schedule.org_user_id === ctx.ownerUserId;
+    }
+    return Boolean(
+      schedule.org_handle &&
+      ctx.ownerProfile?.handle &&
+      schedule.org_handle === ctx.ownerProfile.handle
     );
   }
 
-  // Fallback resolver so clicking Schedule while a pin sheet is open ALWAYS finds the pin
   function resolveActiveSite() {
     if (activeSite && (activeSite.id || activeSite.site_id)) return activeSite;
 
@@ -94,7 +176,7 @@
       CM.currentSite ||
       window.selectedSite ||
       window.activeSite ||
-      (window.state && (window.state.selectedSite || window.state.activeSite)) ||
+      (STATE && (STATE.selectedSite || STATE.activeSite)) ||
       null;
 
     if (candidate) {
@@ -102,7 +184,6 @@
       return activeSite;
     }
 
-    // Last-resort fallback from DOM if the detail sheet is currently open
     const sheetOpen =
       els.siteDetailSheet && !els.siteDetailSheet.classList.contains("hidden");
     const domId = els.siteDetailSheet?.dataset?.siteId;
@@ -119,20 +200,6 @@
     }
 
     return null;
-  }
-
-  function canManageSchedules(profile) {
-    if (!profile) return false;
-    const role = String(profile.role || "").toLowerCase();
-    return role === "organization" || role === "government";
-  }
-
-  function isOwnerOfSchedule(schedule, profile) {
-    if (!schedule || !profile) return false;
-    if (schedule.org_user_id && profile.id) {
-      return schedule.org_user_id === profile.id;
-    }
-    return schedule.org_handle && profile.handle && schedule.org_handle === profile.handle;
   }
 
   function haversineKm(lat1, lng1, lat2, lng2) {
@@ -211,7 +278,6 @@
 
     const siteId = activeSite ? String(activeSite.id || activeSite.site_id || "") : "";
     const existing = siteId ? allSchedules.get(siteId) : null;
-    const profile = getCurrentProfile();
 
     if (existing) {
       if (els.pinActionBar) els.pinActionBar.classList.add("hidden");
@@ -222,6 +288,7 @@
       const orgLabel = existing.org_name
         ? `${escapeHtml(existing.org_name)} (@${escapeHtml(existing.org_handle || "org")})`
         : `@${escapeHtml(existing.org_handle || "org")}`;
+      const catLabel = existing.org_category ? ` · ${escapeHtml(existing.org_category)}` : "";
       const volHtml = existing.volunteer_capacity
         ? ` · <span>👥 ${escapeHtml(existing.volunteer_capacity)} volunteers</span>`
         : "";
@@ -231,20 +298,20 @@
 
       els.scheduledBannerText.innerHTML =
         `<div class="schedule-card-title">📅 <strong>${badgeLabel}:</strong> ${formatScheduleTime(existing.scheduled_at)}</div>` +
-        `<div class="schedule-card-org">By <strong>${orgLabel}</strong>${volHtml}</div>` +
+        `<div class="schedule-card-org">By <strong>${orgLabel}</strong>${catLabel}${volHtml}</div>` +
         notesHtml;
 
       if (els.cancelScheduleBtn) {
-        els.cancelScheduleBtn.classList.toggle("hidden", !isOwnerOfSchedule(existing, profile));
+        els.cancelScheduleBtn.classList.toggle("hidden", !isOwnerOfSchedule(existing));
       }
     } else {
       els.scheduledBanner.classList.add("hidden");
       if (els.cancelScheduleBtn) els.cancelScheduleBtn.classList.add("hidden");
       if (els.pinActionBar) els.pinActionBar.classList.remove("hidden");
 
-      els.scheduleCleanupBtn.textContent = canManageSchedules(profile)
+      els.scheduleCleanupBtn.textContent = canManageSchedules()
         ? "📅 Schedule Cleanup"
-        : "📅 Schedule (Orgs & Govt only)";
+        : "📅 Schedule (Verified Orgs & Govt only)";
       els.scheduleCleanupBtn.disabled = false;
     }
   }
@@ -253,6 +320,7 @@
   window.CleanMap.renderPinSchedule = renderPinScheduleState;
   window.CleanMap.getSiteSchedule = siteId => allSchedules.get(String(siteId)) || null;
   window.CleanMap.refreshSchedules = fetchSchedulesFromServer;
+  window.CleanMap.canManageSchedules = canManageSchedules;
 
   // Auto-sync whenever #siteDetailSheet becomes visible
   if (els.siteDetailSheet && window.MutationObserver) {
@@ -274,9 +342,10 @@
         return;
       }
 
-      const profile = getCurrentProfile();
-      if (!canManageSchedules(profile)) {
-        toast("Only verified Organisations and Government Bodies can schedule cleanups.");
+      if (!canManageSchedules()) {
+        toast(
+          "Only verified Youth Groups, Organisation / NGO, and Government Body accounts can schedule cleanups."
+        );
         return;
       }
 
@@ -288,8 +357,7 @@
       }
 
       if (els.scheduleType) {
-        els.scheduleType.value =
-          profile.role === "government" ? "govt_schedule" : "org_drive";
+        els.scheduleType.value = isGovernmentUser() ? "govt_schedule" : "org_drive";
       }
 
       if (els.scheduleDateTime) {
@@ -317,9 +385,11 @@
         return;
       }
 
-      const profile = getCurrentProfile();
-      if (!canManageSchedules(profile)) {
-        toast("Only Organisations and Government Bodies can schedule cleanups.");
+      const ctx = getEffectiveScheduleProfile();
+      if (!ctx || !canManageSchedules()) {
+        toast(
+          "Only verified Youth Groups, Organisation / NGO, and Government Body accounts can schedule cleanups."
+        );
         return;
       }
 
@@ -336,15 +406,17 @@
         return;
       }
 
+      const owner = ctx.ownerProfile;
       const payload = {
         site_id: siteId,
         site_name: site.name || site.title || "Cleanup Site",
         site_lat: site.lat ?? site.latitude ?? null,
         site_lng: site.lng ?? site.longitude ?? null,
-        org_user_id: profile.id || null,
-        org_name: profile.display_name || profile.name || profile.handle || "Organisation",
-        org_handle: profile.handle || "org",
-        source_type: els.scheduleType?.value || "org_drive",
+        org_user_id: ctx.ownerUserId,
+        org_name: owner.displayName || owner.handle || "Organisation",
+        org_handle: owner.handle || "org",
+        org_category: owner.orgCategory || "",
+        source_type: els.scheduleType?.value || (isGovernmentUser() ? "govt_schedule" : "org_drive"),
         scheduled_at: new Date(dtVal).toISOString(),
         volunteer_capacity: els.scheduleVolunteers?.value
           ? Number(els.scheduleVolunteers.value)
@@ -391,9 +463,8 @@
       if (!site) return;
       const siteId = String(site.id || site.site_id || "");
       const existing = allSchedules.get(siteId);
-      const profile = getCurrentProfile();
 
-      if (!existing || !isOwnerOfSchedule(existing, profile)) {
+      if (!existing || !isOwnerOfSchedule(existing)) {
         toast("Only the scheduling organisation can cancel this slot.");
         return;
       }
@@ -428,7 +499,7 @@
 
     if (query) {
       items = items.filter(s => {
-        const hay = `${s.site_name || ""} ${s.org_name || ""} ${s.org_handle || ""} ${s.notes || ""}`.toLowerCase();
+        const hay = `${s.site_name || ""} ${s.org_name || ""} ${s.org_handle || ""} ${s.org_category || ""} ${s.notes || ""}`.toLowerCase();
         return hay.includes(query);
       });
     }
@@ -462,12 +533,14 @@
             ? `${haversineKm(userGps.lat, userGps.lng, s.site_lat, s.site_lng).toFixed(1)} km away`
             : "";
         const typeLabel =
-          s.source_type === "govt_schedule" ? "Govt. Schedule" : "Youth / NGO Drive";
+          s.source_type === "govt_schedule"
+            ? (s.org_category || "Govt. Schedule")
+            : (s.org_category || "Youth / NGO Drive");
         return `
           <div class="upcoming-card">
             <div class="upcoming-card-head">
               <strong>${escapeHtml(s.site_name || "Cleanup Site")}</strong>
-              <span class="upcoming-badge">${typeLabel}</span>
+              <span class="upcoming-badge">${escapeHtml(typeLabel)}</span>
             </div>
             <div class="upcoming-time">
               📅 ${formatScheduleTime(s.scheduled_at)}${dist ? ` · ${dist}` : ""}
