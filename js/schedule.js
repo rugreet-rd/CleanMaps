@@ -1,7 +1,6 @@
 /* js/schedule.js
  * CleanMaps Cleanup Schedule / Pre-Booking Controller
- * Broad site-resolution fix so clicking Schedule inside an open pin never
- * falsely reports "Open a pin first".
+ * Broad site-resolution fix + "days left" countdown on schedule cards.
  */
 (() => {
   "use strict";
@@ -120,7 +119,6 @@
       }
     }
 
-    // Check DOM data-* attributes inside #siteDetailSheet
     if (els.siteDetailSheet) {
       const attrNode =
         els.siteDetailSheet.querySelector("[data-site-id], [data-siteid], [data-id]") ||
@@ -140,7 +138,6 @@
       }
     }
 
-    // Match visible pin title against loaded sites when sheet is open
     const isSheetVisible =
       els.siteDetailSheet &&
       !els.siteDetailSheet.classList.contains("hidden") &&
@@ -192,6 +189,23 @@
       hour: "numeric",
       minute: "2-digit"
     });
+  }
+
+  function getDaysLeftLabel(isoStr) {
+    if (!isoStr) return "";
+    const target = new Date(isoStr);
+    if (isNaN(target.getTime())) return "";
+
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const targetStart = new Date(target.getFullYear(), target.getMonth(), target.getDate());
+    const diffDays = Math.round((targetStart - todayStart) / 86400000);
+
+    if (diffDays === 0) return "Today";
+    if (diffDays === 1) return "1 day left";
+    if (diffDays > 1) return `${diffDays} days left`;
+    if (diffDays === -1) return "1 day ago";
+    return `${Math.abs(diffDays)} days ago`;
   }
 
   function normalizeRole(role) {
@@ -361,6 +375,8 @@
       els.scheduledBanner.classList.remove("hidden");
 
       const badgeLabel = existing.source_type === "govt_schedule" ? "Govt. Scheduled" : "Cleanup Scheduled";
+      const daysLeft = getDaysLeftLabel(existing.scheduled_at);
+      const daysLeftHtml = daysLeft ? ` <span class="schedule-days-left">(${escapeHtml(daysLeft)})</span>` : "";
       const orgLabel = existing.org_name
         ? `${escapeHtml(existing.org_name)} (@${escapeHtml(existing.org_handle || "org")})`
         : `@${escapeHtml(existing.org_handle || "org")}`;
@@ -369,7 +385,7 @@
       const notesHtml = existing.notes ? `<div class="schedule-card-notes">${linkifyMessage(existing.notes)}</div>` : "";
 
       els.scheduledBannerText.innerHTML =
-        `<div class="schedule-card-title">📅 <strong>${badgeLabel}:</strong> ${formatScheduleTime(existing.scheduled_at)}</div>` +
+        `<div class="schedule-card-title">📅 <strong>${badgeLabel}:</strong> ${formatScheduleTime(existing.scheduled_at)}${daysLeftHtml}</div>` +
         `<div class="schedule-card-org">By <strong>${orgLabel}</strong>${catLabel}${volHtml}</div>` +
         notesHtml;
 
@@ -395,7 +411,6 @@
   window.CleanMap.refreshSchedules = fetchSchedulesFromServer;
   window.CleanMap.canManageSchedules = canManageSchedules;
 
-  // Wrap any CleanMap detail opener so activeSiteId is always captured
   ["openSiteDetail", "showSiteDetail", "openPinDetail", "selectSite"].forEach(fnName => {
     const orig = CM[fnName];
     if (typeof orig === "function") {
@@ -597,6 +612,7 @@
           userGps && s.site_lat != null && s.site_lng != null
             ? `${haversineKm(userGps.lat, userGps.lng, s.site_lat, s.site_lng).toFixed(1)} km away`
             : "";
+        const daysLeft = getDaysLeftLabel(s.scheduled_at);
         const typeLabel = s.org_category || (s.source_type === "govt_schedule" ? "Govt. Schedule" : "Youth / NGO Drive");
         return `
           <div class="upcoming-card">
@@ -604,7 +620,7 @@
               <strong>${escapeHtml(s.site_name || "Cleanup Site")}</strong>
               <span class="upcoming-badge">${escapeHtml(typeLabel)}</span>
             </div>
-            <div class="upcoming-time">📅 ${formatScheduleTime(s.scheduled_at)}${dist ? ` · ${dist}` : ""}</div>
+            <div class="upcoming-time">📅 ${formatScheduleTime(s.scheduled_at)}${daysLeft ? ` · <span class="schedule-days-left">${escapeHtml(daysLeft)}</span>` : ""}${dist ? ` · ${dist}` : ""}</div>
             <div class="upcoming-org">
               By <strong>${escapeHtml(s.org_name || "")}</strong> (@${escapeHtml(s.org_handle || "org")})
               ${s.volunteer_capacity ? ` · 👥 ${escapeHtml(s.volunteer_capacity)}` : ""}
