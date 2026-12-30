@@ -7,6 +7,8 @@
   let activeCleanupSiteId = null;
   let activeCleanupSessionId = null;
   let localGpsChecks = {};
+  let extraDetailsOpen = false;
+  let draftMetaBySession = {};
 
   const STAGES = [
     { key: "before", label: "Before", description: "Photograph the site before cleanup begins." },
@@ -16,7 +18,6 @@
   const MAX_DISTANCE_M = 50;
   const MAX_ACCURACY_M = 50;
 
-  // Stamps "CleanMaps" and the formatted date & time onto a compressed image data URL.
   function watermarkPhoto(dataUrl, timestamp = Date.now()) {
     return new Promise(resolve => {
       const img = new Image();
@@ -97,7 +98,6 @@
     return true;
   }
 
-  // Verified badge label only (never shown for Individual accounts).
   function contributorCategory(userId) {
     if (typeof CM.getProfileBadgeLabel === "function") {
       return CM.getProfileBadgeLabel(userId) || "";
@@ -168,6 +168,293 @@
     });
   }
 
+  function normalizeMeta(entry, sessionId) {
+    const existing = entry?.meta || {};
+    const draft = draftMetaBySession[sessionId] || {};
+    const startedByUserId =
+      existing.startedByUserId ||
+      entry?.stageItems?.before?.byId ||
+      draft.startedByUserId ||
+      STATE.currentUser?.id ||
+      null;
+
+    const members = Array.isArray(existing.members)
+      ? existing.members
+      : Array.isArray(draft.members)
+        ? draft.members
+        : [];
+
+    return {
+      title: existing.title ?? draft.title ?? entry?.title ?? "",
+      slogan: existing.slogan ?? draft.slogan ?? "",
+      participantCount: existing.participantCount ?? draft.participantCount ?? "",
+      startedByUserId,
+      updatedAt: existing.updatedAt || draft.updatedAt || null,
+      members: members.map(m => ({
+        name: String(m?.name || "").trim(),
+        handle: cleanHandle(m?.handle || ""),
+        linkedUserId: m?.linkedUserId || null,
+        position: String(m?.position || "").trim()
+      }))
+    };
+  }
+
+  function canEditSessionMeta(meta) {
+    if (!STATE.supabaseClient) return true;
+    const uidNow = STATE.currentUser?.id;
+    if (!uidNow) return false;
+    return Boolean(meta.startedByUserId && meta.startedByUserId === uidNow);
+  }
+
+  function lookupHandleMatch(rawValue) {
+    const cleaned = cleanHandle(rawValue);
+    if (!cleaned) return null;
+    const entries = Object.entries(STATE.profilesMap || {});
+    for (const [userId, prof] of entries) {
+      if (cleanHandle(prof?.handle) === cleaned) {
+        return {
+          userId,
+          handle: cleaned,
+          displayName: prof?.displayName || cleaned
+        };
+      }
+    }
+    return null;
+  }
+
+  function searchHandleSuggestions(query) {
+    const q = cleanHandle(query);
+    if (!q) return [];
+    const out = [];
+    for (const [userId, prof] of Object.entries(STATE.profilesMap || {})) {
+      const h = cleanHandle(prof?.handle);
+      const name = String(prof?.displayName || "");
+      if (h.includes(q) || name.toLowerCase().includes(q.toLowerCase())) {
+        out.push({ userId, handle: h, displayName: name || h });
+      }
+      if (out.length >= 6) break;
+    }
+    return out;
+  }
+
+  function renderMemberRowHtml(member, idx, canEdit) {
+    const handleVal = member.handle ? `@${member.handle}` : "";
+    const displayVal = member.handle ? handleVal : member.name;
+    return `
+      <div class="cleanup-member-row" data-member-idx="${idx}">
+        <div class="cleanup-member-inputs">
+          <div class="cleanup-handle-wrap">
+            <input
+              type="text"
+              class="cleanup-member-name"
+              value="${esc(displayVal)}"
+              placeholder="@handle or member name"
+              list="cleanupHandleDatalist"
+              ${canEdit ? "" : "disabled"}
+            />
+          </div>
+          <input
+            type="text"
+            class="cleanup-member-position"
+            value="${esc(member.position || "")}"
+            placeholder="Position (e.g. Sector Lead)"
+            ${canEdit ? "" : "disabled"}
+          />
+          ${canEdit ? `<button type="button" class="btn light cleanup-remove-member" title="Remove member" aria-label="Remove member">✕</button>` : ""}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderSessionMetaCard(site, entry) {
+    const meta = normalizeMeta(entry, activeCleanupSessionId);
+    const canEdit = canEditSessionMeta(meta);
+    const members = meta.members || [];
+    const handleOptions = Object.values(STATE.profilesMap || {})
+      .map(p => cleanHandle(p?.handle))
+      .filter(Boolean)
+      .slice(0, 60)
+      .map(h => `<option value="@${esc(h)}"></option>`)
+      .join("");
+
+    return `
+      <div class="cleanup-meta-box" id="cleanupMetaBox">
+        <datalist id="cleanupHandleDatalist">${handleOptions}</datalist>
+
+        <label class="cleanup-meta-title-label">
+          <span>Drive / Cleanup Title</span>
+          <input
+            type="text"
+            id="cleanupSessionTitle"
+            maxlength="90"
+            value="${esc(meta.title)}"
+            placeholder="e.g. Beach Clean 546"
+            ${canEdit ? "" : "disabled"}
+          />
+        </label>
+
+        ${!canEdit && meta.startedByUserId ? `<p class="sheet-hint cleanup-owner-note">Only the contributor who started the Before photo can edit the title and extra details.</p>` : ""}
+
+        <button
+          type="button"
+          class="btn light cleanup-extra-toggle"
+          id="toggleCleanupExtraBtn"
+          aria-expanded="${extraDetailsOpen ? "true" : "false"}"
+        >
+          ${extraDetailsOpen ? "▾ Hide extra details" : "▸ Extra details (slogan, participants, team)"}
+          <span class="cleanup-roster-count">· ${members.length} ${members.length === 1 ? "member" : "members"}</span>
+        </button>
+
+        <div id="cleanupExtraDrawer" class="cleanup-extra-drawer ${extraDetailsOpen ? "" : "hidden"}">
+          <div class="form-row-2">
+            <label>Slogan / drive note
+              <input
+                type="text"
+                id="cleanupSessionSlogan"
+                maxlength="140"
+                value="${esc(meta.slogan)}"
+                placeholder="e.g. Zero plastic on RK Beach"
+                ${canEdit ? "" : "disabled"}
+              />
+            </label>
+            <label>Participants count
+              <input
+                type="number"
+                id="cleanupParticipantCount"
+                min="0"
+                max="10000"
+                value="${esc(meta.participantCount)}"
+                placeholder="e.g. 42"
+                ${canEdit ? "" : "disabled"}
+              />
+            </label>
+          </div>
+
+          <div class="cleanup-members-section">
+            <div class="cleanup-members-head">
+              <strong>Team members &amp; positions</strong>
+              ${canEdit ? `<button type="button" class="btn outline cleanup-add-member" id="addCleanupMemberBtn">+ Add member</button>` : ""}
+            </div>
+            <div id="cleanupMemberRows">
+              ${members.map((m, i) => renderMemberRowHtml(m, i, canEdit)).join("")}
+            </div>
+          </div>
+        </div>
+
+        ${canEdit ? `
+          <div class="sheet-actions" style="margin-top:8px">
+            <button type="button" class="btn outline cleanup-save-meta" id="saveCleanupMetaBtn">Save title &amp; details</button>
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }
+
+  function collectMetaFromDom(site, entry) {
+    const base = normalizeMeta(entry, activeCleanupSessionId);
+    const title = ($("cleanupSessionTitle")?.value || "").trim();
+    const slogan = ($("cleanupSessionSlogan")?.value || "").trim();
+    const rawCount = ($("cleanupParticipantCount")?.value || "").trim();
+    const participantCount = rawCount === "" ? "" : Math.max(0, Number(rawCount) || 0);
+
+    const rows = Array.from(document.querySelectorAll("#cleanupMemberRows .cleanup-member-row"));
+    const members = rows
+      .map(row => {
+        const rawInput = (row.querySelector(".cleanup-member-name")?.value || "").trim();
+        const position = (row.querySelector(".cleanup-member-position")?.value || "").trim();
+        if (!rawInput && !position) return null;
+
+        const isHandleSyntax = rawInput.startsWith("@");
+        const matched = lookupHandleMatch(rawInput);
+        if (matched) {
+          return {
+            name: matched.displayName,
+            handle: matched.handle,
+            linkedUserId: matched.userId,
+            position
+          };
+        }
+        if (isHandleSyntax) {
+          const handle = cleanHandle(rawInput);
+          return {
+            name: handle || rawInput,
+            handle,
+            linkedUserId: null,
+            position
+          };
+        }
+        return {
+          name: rawInput,
+          handle: "",
+          linkedUserId: null,
+          position
+        };
+      })
+      .filter(Boolean);
+
+    return {
+      title,
+      slogan,
+      participantCount,
+      startedByUserId: base.startedByUserId || STATE.currentUser?.id || site?.byId || null,
+      updatedAt: Date.now(),
+      members
+    };
+  }
+
+  async function persistSessionMeta(site, entry, meta) {
+    if (!canEditSessionMeta(meta)) {
+      throw new Error("Only the contributor who started this cleanup session can edit its details.");
+    }
+
+    draftMetaBySession[activeCleanupSessionId] = meta;
+
+    if (entry) {
+      entry.meta = meta;
+      if (meta.title) entry.title = meta.title;
+    }
+
+    if (STATE.supabaseClient) {
+      // Optional RPC if configured in Supabase; falls back gracefully if not yet migrated.
+      try {
+        const { error } = await STATE.supabaseClient.rpc("update_cleanup_session_meta", {
+          p_session_id: activeCleanupSessionId,
+          p_meta: meta
+        });
+        if (error && !/does not exist|schema cache/i.test(error.message || "")) {
+          throw error;
+        }
+      } catch (err) {
+        if (!/does not exist|schema cache/i.test(err?.message || "")) {
+          throw err;
+        }
+      }
+    } else {
+      saveJson(CONFIG.SITES_KEY, STATE.sites);
+    }
+  }
+
+  function renderMetaSummaryInTimeline(h) {
+    const meta = h?.meta;
+    if (!meta) return "";
+    const parts = [];
+    if (meta.slogan) parts.push(`<div class="cleanup-meta-slogan">“${esc(meta.slogan)}”</div>`);
+    if (meta.participantCount !== "" && meta.participantCount != null) {
+      parts.push(`<div class="cleanup-meta-count">Participants: <b>${esc(meta.participantCount)}</b></div>`);
+    }
+    if (Array.isArray(meta.members) && meta.members.length) {
+      const chips = meta.members.map(m => {
+        const handlePart = m.handle
+          ? `<button type="button" class="cleanup-handle-chip" data-handle="${esc(m.handle)}">@${esc(m.handle)}</button>`
+          : `<span>${esc(m.name)}</span>`;
+        const posPart = m.position ? `<span class="cleanup-member-role">· ${esc(m.position)}</span>` : "";
+        return `<span class="cleanup-member-pill">${handlePart}${posPart}</span>`;
+      }).join("");
+      parts.push(`<div class="cleanup-meta-members">${chips}</div>`);
+    }
+    return parts.length ? `<div class="cleanup-meta-summary">${parts.join("")}</div>` : "";
+  }
+
   function formatStageMeta(stage) {
     const when = stage.time || (stage.created ? timeStr(stage.created) : "Date unavailable");
     const who = stage.by || "Community contributor";
@@ -204,7 +491,8 @@
 
     const completed = STAGES.every(stage => Boolean(stageMap[stage.key] || legacy?.[stage.key]));
     const count = STAGES.filter(stage => Boolean(stageMap[stage.key] || legacy?.[stage.key])).length;
-    return `<div class="history-images cleanup-history-images">${photos}</div>
+    return `${renderMetaSummaryInTimeline(h)}
+      <div class="history-images cleanup-history-images">${photos}</div>
       <div class="cleanup-timeline-meta">${metadata}</div>
       <p class="sheet-hint cleanup-progress-label">${completed ? "All three cleanup stages submitted." : `${count} of 3 stages submitted · awaiting the next photo.`}</p>`;
   }
@@ -233,9 +521,57 @@
     return entry?.stageItems || {};
   }
 
+  function wireMetaControls(site) {
+    const entry = currentSessionHistory(site);
+    const meta = normalizeMeta(entry, activeCleanupSessionId);
+    const canEdit = canEditSessionMeta(meta);
+
+    $("toggleCleanupExtraBtn")?.addEventListener("click", () => {
+      extraDetailsOpen = !extraDetailsOpen;
+      const drawer = $("cleanupExtraDrawer");
+      const btn = $("toggleCleanupExtraBtn");
+      drawer?.classList.toggle("hidden", !extraDetailsOpen);
+      if (btn) {
+        btn.setAttribute("aria-expanded", extraDetailsOpen ? "true" : "false");
+        const count = document.querySelectorAll("#cleanupMemberRows .cleanup-member-row").length;
+        btn.innerHTML = `${extraDetailsOpen ? "▾ Hide extra details" : "▸ Extra details (slogan, participants, team)"} <span class="cleanup-roster-count">· ${count} ${count === 1 ? "member" : "members"}</span>`;
+      }
+    });
+
+    $("addCleanupMemberBtn")?.addEventListener("click", () => {
+      if (!canEdit) return;
+      const box = $("cleanupMemberRows");
+      if (!box) return;
+      const idx = box.querySelectorAll(".cleanup-member-row").length;
+      box.insertAdjacentHTML("beforeend", renderMemberRowHtml({ name: "", handle: "", position: "" }, idx, true));
+      const btn = $("toggleCleanupExtraBtn");
+      if (btn) {
+        const count = idx + 1;
+        btn.innerHTML = `${extraDetailsOpen ? "▾ Hide extra details" : "▸ Extra details (slogan, participants, team)"} <span class="cleanup-roster-count">· ${count} ${count === 1 ? "member" : "members"}</span>`;
+      }
+    });
+
+    $("cleanupMemberRows")?.addEventListener("click", e => {
+      const removeBtn = e.target.closest(".cleanup-remove-member");
+      if (!removeBtn || !canEdit) return;
+      removeBtn.closest(".cleanup-member-row")?.remove();
+    });
+
+    $("saveCleanupMetaBtn")?.addEventListener("click", async () => {
+      try {
+        const collected = collectMetaFromDom(site, entry);
+        await persistSessionMeta(site, entry, collected);
+        toast("Cleanup title and details saved.");
+      } catch (err) {
+        toast(err.message || "Could not save details.");
+      }
+    });
+  }
+
   function renderCleanupForm(site) {
     const wrap = $("cleanupWrap");
     if (!wrap) return;
+    const entry = currentSessionHistory(site);
     const items = getStageItems(site);
     const nextStage = STAGES.find(stage => !items[stage.key]);
     const isSignedIn = !STATE.supabaseClient || Boolean(STATE.currentUser);
@@ -244,6 +580,7 @@
     wrap.innerHTML = `
       <div class="cleanup-form-inner">
         <h3>Cleanup progress photos</h3>
+        ${renderSessionMetaCard(site, entry)}
         <p class="sheet-hint">Each stage is saved separately. Any verified contributor can submit the next missing stage. Your GPS must be within ${MAX_DISTANCE_M} m of this pin, with accuracy of ${MAX_ACCURACY_M} m or better.</p>
         <div class="cleanup-stage-list">
           ${STAGES.map(stage => {
@@ -273,6 +610,8 @@
         ${!isSignedIn ? `<p class="sheet-hint">Sign in under Your Profile to upload a cleanup photo.</p>` : ""}
         <div class="sheet-actions"><button type="button" id="cancelCleanupBtn" class="btn light">Close</button></div>
       </div>`;
+
+    wireMetaControls(site);
 
     $("cancelCleanupBtn")?.addEventListener("click", () => {
       CM.resetCleanupState();
@@ -352,6 +691,12 @@
       const actor = activeActorMeta();
       let photoUrl = watermarked;
 
+      const existingEntry = currentSessionHistory(site);
+      const collectedMeta = collectMetaFromDom(site, existingEntry);
+      if (stageKey === "before" && !collectedMeta.startedByUserId) {
+        collectedMeta.startedByUserId = actor.id;
+      }
+
       if (STATE.supabaseClient) {
         photoUrl = await CM.uploadPhotoToSupabase(watermarked, STATE.currentUser.id);
         const { error } = await STATE.supabaseClient.rpc("submit_cleanup_stage", {
@@ -364,21 +709,35 @@
           p_device_accuracy_m: gps.accuracy
         });
         if (error) throw error;
+        await persistSessionMeta(site, existingEntry, collectedMeta);
       } else {
         site.history = site.history || [];
-        let entry = currentSessionHistory(site);
+        let entry = existingEntry;
         if (!entry) {
           entry = {
-            id: uid("CL-"), sessionId: activeCleanupSessionId,
-            type: "cleanup", title: "Cleanup activity", condition: "reported",
-            stageItems: {}, created: nowTs, time: timeStr(nowTs)
+            id: uid("CL-"),
+            sessionId: activeCleanupSessionId,
+            type: "cleanup",
+            title: collectedMeta.title || "Cleanup activity",
+            condition: "reported",
+            meta: collectedMeta,
+            stageItems: {},
+            created: nowTs,
+            time: timeStr(nowTs)
           };
           site.history.push(entry);
+        } else {
+          entry.meta = collectedMeta;
+          if (collectedMeta.title) entry.title = collectedMeta.title;
         }
         entry.stageItems = entry.stageItems || {};
         entry.stageItems[stageKey] = {
-          photo: photoUrl, by: actor.name, byHandle: actor.handle, byId: actor.id,
-          time: timeStr(nowTs), created: nowTs
+          photo: photoUrl,
+          by: actor.name,
+          byHandle: actor.handle,
+          byId: actor.id,
+          time: timeStr(nowTs),
+          created: nowTs
         };
         entry.created = nowTs;
         if (stageKey === "after") {
@@ -395,6 +754,16 @@
         if (typeof CM.renderContributionsTable === "function") CM.renderContributionsTable();
       }
       const refreshedSite = STATE.sites.find(item => item.id === site.id) || site;
+      const refreshedEntry = (refreshedSite.history || []).find(
+        item => item.type === "cleanup" && item.sessionId === activeCleanupSessionId
+      );
+      if (refreshedEntry && draftMetaBySession[activeCleanupSessionId]) {
+        refreshedEntry.meta = {
+          ...draftMetaBySession[activeCleanupSessionId],
+          ...(refreshedEntry.meta || {})
+        };
+      }
+
       if (stageKey === "after") {
         toast("After photo saved. Cleanup stages completed.");
       } else {
@@ -415,15 +784,30 @@
     }
   }
 
+  // Clickable @handle chips inside timeline roster
+  document.addEventListener("click", e => {
+    const chip = e.target.closest(".cleanup-handle-chip");
+    if (!chip) return;
+    const handle = cleanHandle(chip.dataset.handle);
+    if (!handle) return;
+    const searchInput = $("searchInput");
+    if (searchInput) {
+      searchInput.value = `@${handle}`;
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+
   CM.CLEANUP_STAGES = STAGES;
   CM.watermarkPhoto = watermarkPhoto;
   CM.getFreshCleanupGps = getFreshGps;
   CM.renderCleanupTimeline = renderCleanupTimeline;
+  CM.searchCleanupHandles = searchHandleSuggestions;
 
   CM.resetCleanupState = function resetCleanupState() {
     activeCleanupSiteId = null;
     activeCleanupSessionId = null;
     localGpsChecks = {};
+    extraDetailsOpen = false;
   };
 
   CM.openCleanupWorkflow = async function openCleanupWorkflow(site) {
@@ -437,6 +821,7 @@
     }
     activeCleanupSiteId = site.id;
     localGpsChecks = {};
+    extraDetailsOpen = false;
     $("updateWrap")?.classList.add("hidden");
     const wrap = $("cleanupWrap");
     if (wrap) {
@@ -453,6 +838,7 @@
           .order("created_at", { ascending: true });
         if (error) throw error;
         const stageItems = {};
+        let beforeUserId = null;
         (data || []).forEach(row => {
           const prof = row.submitted_by ? STATE.profilesMap[row.submitted_by] : null;
           stageItems[row.stage] = {
@@ -463,14 +849,31 @@
             time: timeStr(new Date(row.created_at).getTime()),
             created: new Date(row.created_at).getTime()
           };
+          if (row.stage === "before" && row.submitted_by) {
+            beforeUserId = row.submitted_by;
+          }
         });
         site.history = site.history || [];
         let entry = site.history.find(item => item.type === "cleanup" && item.sessionId === activeCleanupSessionId);
+        const draftMeta = draftMetaBySession[activeCleanupSessionId] || null;
         if (!entry) {
-          entry = { id: activeCleanupSessionId, sessionId: activeCleanupSessionId, type: "cleanup", title: "Cleanup activity", stageItems, created: Date.now() };
+          entry = {
+            id: activeCleanupSessionId,
+            sessionId: activeCleanupSessionId,
+            type: "cleanup",
+            title: draftMeta?.title || "Cleanup activity",
+            meta: draftMeta ? { ...draftMeta, startedByUserId: draftMeta.startedByUserId || beforeUserId } : (beforeUserId ? { startedByUserId: beforeUserId } : undefined),
+            stageItems,
+            created: Date.now()
+          };
           site.history.push(entry);
         } else {
           entry.stageItems = stageItems;
+          if (draftMeta) {
+            entry.meta = { ...(entry.meta || {}), ...draftMeta };
+          } else if (beforeUserId && !entry.meta?.startedByUserId) {
+            entry.meta = { ...(entry.meta || {}), startedByUserId: beforeUserId };
+          }
         }
       }
       renderCleanupForm(site);
