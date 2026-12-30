@@ -77,7 +77,7 @@
     ] = await Promise.all([
       STATE.supabaseClient.from("sites").select("*").order("created_at", { ascending: true }),
       STATE.supabaseClient.from("site_updates").select("*").order("created_at", { ascending: true }),
-      STATE.supabaseClient.from("profiles").select("*"),
+      STATE.supabaseClient.from("public_profiles").select("*"),
       STATE.supabaseClient.from("verified_contributors").select("*")
     ]);
 
