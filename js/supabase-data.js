@@ -69,43 +69,62 @@
   CM.loadSitesFromSupabase = async function loadSitesFromSupabase() {
     if (!STATE.supabaseClient) return;
 
-    const [
-      { data: siteRows, error: siteErr },
-      { data: updateRows, error: updErr },
-      { data: profRows },
-      { data: verRows }
-    ] = await Promise.all([
-      STATE.supabaseClient.from("sites").select("*").order("created_at", { ascending: true }),
-      STATE.supabaseClient.from("site_updates").select("*").order("created_at", { ascending: true }),
-      STATE.supabaseClient.from("public_profiles_directory_v1").select("*"),
-      STATE.supabaseClient.from("verified_contributors").select("*")
-    ]);
+const [
+  { data: siteRows, error: siteErr },
+  { data: updateRows, error: updErr },
+  { data: profRows, error: profErr },
+  { data: verRows, error: verErr }
+] = await Promise.all([
+  STATE.supabaseClient.from("sites").select("*").order("created_at", { ascending: true }),
+  STATE.supabaseClient.from("site_updates").select("*").order("created_at", { ascending: true }),
+  STATE.supabaseClient.from("public_profiles_directory_v2").select("*"),
+  STATE.supabaseClient.from("verified_contributors").select("*")
+]);
 
-    if (siteErr || updErr) {
-      toast("Could not load latest pins from server.");
-      return;
-    }
+if (siteErr || updErr) {
+  toast("Could not load latest pins from server.");
+  return;
+}
+
+if (profErr) {
+  console.error("Public profiles loading error:", profErr);
+  toast("Could not load account directory. Please refresh.");
+  return;
+}
+
+if (verErr) {
+  console.error("Verified contributors loading error:", verErr);
+}
 
     STATE.verifiedMap = {};
     (verRows || []).forEach(v => {
       STATE.verifiedMap[v.user_id] = v;
     });
 
-    const freshProfiles = {};
-    (profRows || []).forEach(p => {
-      freshProfiles[p.user_id] = {
-        displayName: p.display_name || "",
-        handle: cleanHandle(p.handle),
-        role: p.account_role || "citizen",
-        orgCategory: p.org_category || "Youth Group",
-        orgDetails: p.org_details || "",
-        pendingReview: Boolean(p.pending_review),
-        verified: Boolean(p.verified),
-        parentOrgId: p.parent_org_id || null
-      };
-    });
-    STATE.profilesMap = freshProfiles;
-    saveJson(CONFIG.PROFILES_KEY, STATE.profilesMap);
+const freshProfiles = {};
+
+(profRows || []).forEach(p => {
+  freshProfiles[p.user_id] = {
+    displayName: p.display_name || "",
+    handle: cleanHandle(p.handle),
+
+    role: p.account_role || "individual",
+    orgCategory: p.org_category || "",
+    orgDetails: p.org_details || "",
+
+    verified: Boolean(p.verified),
+    hasSupporterBadge: Boolean(p.has_supporter_badge),
+    hasPaidSubscription: Boolean(p.has_paid_subscription),
+
+    parentOrgId: p.parent_org_id || null,
+
+    // Moderation information is not exposed through the public view.
+    pendingReview: false
+  };
+});
+
+STATE.profilesMap = freshProfiles;
+saveJson(CONFIG.PROFILES_KEY, STATE.profilesMap);
 
     const historyBySite = {};
     const cleanupGroups = {};
