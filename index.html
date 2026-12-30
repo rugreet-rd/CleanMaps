@@ -226,8 +226,6 @@
     </section>
 
     <!-- SHEET C: Selected Site Details & Status / Cleanup Update Sheet -->
-
-    <!-- SHEET C: Selected Site Details & Status / Cleanup Update Sheet -->
     <section
       id="siteDetailSheet"
       class="bottom-sheet hidden"
@@ -297,13 +295,21 @@
         <div id="updateWrap" class="inline-subform hidden">
           <h3>Update Site Status</h3>
           <form id="updateForm" class="sheet-form">
-            <label>Condition <i>*</i>
-              <select id="updateCondition">
-                <option value="reported">Not cleaned / waste present</option>
-                <option value="cleaned">Cleaned (verified clean)</option>
-                <option value="overflowing">Overflowing (Public dustbin)</option>
-              </select>
-            </label>
+            <fieldset class="condition-checkbox-group" id="updateCondition">
+              <legend>Condition <i>*</i></legend>
+              <label class="condition-option">
+                <input type="checkbox" name="updateCondition" value="reported" />
+                <span>Not cleaned / waste present</span>
+              </label>
+              <label class="condition-option">
+                <input type="checkbox" name="updateCondition" value="cleaned" />
+                <span>Cleaned (verified clean)</span>
+              </label>
+              <label class="condition-option" id="overflowOptionLabel">
+                <input type="checkbox" name="updateCondition" value="overflowing" />
+                <span>Overflowing (Public dustbin)</span>
+              </label>
+            </fieldset>
             <button type="button" id="updateCheckGpsBtn" class="btn outline full">Check GPS and unlock camera</button>
             <label class="camera-upload-box hidden" id="updateCameraLabel">
               <span>📷 Current Photo <i>*</i></span>
