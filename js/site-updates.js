@@ -60,24 +60,47 @@
     return "";
   }
 
+  function getSelectedCondition() {
+    const checked = document.querySelector('#updateCondition input[type="checkbox"]:checked');
+    return checked ? checked.value : "";
+  }
+
+  function resetConditionCheckboxes() {
+    document.querySelectorAll('#updateCondition input[type="checkbox"]').forEach(cb => {
+      cb.checked = false;
+    });
+  }
+
+  // Enforce single-select: checking one unchecks all others
+  document.addEventListener("change", e => {
+    const target = e.target;
+    if (
+      target &&
+      target.matches('#updateCondition input[type="checkbox"]') &&
+      target.checked
+    ) {
+      document.querySelectorAll('#updateCondition input[type="checkbox"]').forEach(cb => {
+        if (cb !== target) cb.checked = false;
+      });
+    }
+  });
+
   function syncUpdateConditionOptions(site) {
-    const select = $("updateCondition");
-    if (!select) return;
+    const container = $("updateCondition");
+    if (!container) return;
 
     const isDustbin = site?.category === "dustbin";
-    let overflowOpt = select.querySelector('option[value="overflowing"]');
+    const overflowCb = container.querySelector('input[type="checkbox"][value="overflowing"]');
+    const overflowLabel = overflowCb ? overflowCb.closest("label") : $("overflowOptionLabel");
 
-    if (isDustbin) {
-      if (!overflowOpt) {
-        overflowOpt = document.createElement("option");
-        overflowOpt.value = "overflowing";
-        overflowOpt.textContent = "Overflowing (Public dustbin)";
-        select.appendChild(overflowOpt);
-      }
-    } else if (overflowOpt) {
-      if (select.value === "overflowing") select.value = "reported";
-      overflowOpt.remove();
+    if (overflowLabel) {
+      overflowLabel.classList.toggle("hidden", !isDustbin);
     }
+    if (overflowCb && !isDustbin) {
+      overflowCb.checked = false;
+    }
+
+    resetConditionCheckboxes();
   }
 
   function conditionLabel(condition) {
@@ -85,53 +108,6 @@
     if (condition === "overflowing") return "Overflowing";
     return "Not Cleaned";
   }
-
-  function eventTimestamp(item) {
-    if (item?.created && Number.isFinite(Number(item.created))) return Number(item.created);
-    if (item?.time) {
-      const parsed = Date.parse(item.time);
-      if (Number.isFinite(parsed)) return parsed;
-    }
-    return 0;
-  }
-
-  // State 0 ("reported"): initial pin creation.
-  // cleanedCount increments only on transition: reported -> cleaned (status update or completed After photo).
-  // repollutedCount increments only on transition: cleaned -> reported or overflowing.
-  CM.siteCycleCounts = function siteCycleCounts(site) {
-    let state = "reported";
-    let cleanedCount = 0;
-    let repollutedCount = 0;
-
-    const events = (site?.history || [])
-      .slice()
-      .sort((a, b) => eventTimestamp(a) - eventTimestamp(b));
-
-    events.forEach(h => {
-      let nextState = null;
-
-      if (h.type === "cleanup") {
-        const hasAfterPhoto = Boolean(h.stageItems?.after?.photo || h.stages?.after);
-        if (hasAfterPhoto || h.condition === "cleaned") {
-          nextState = "cleaned";
-        }
-      } else {
-        nextState = h.condition === "cleaned" ? "cleaned" : "reported";
-      }
-
-      if (!nextState) return;
-
-      if (state === "reported" && nextState === "cleaned") {
-        cleanedCount += 1;
-        state = "cleaned";
-      } else if (state === "cleaned" && nextState === "reported") {
-        repollutedCount += 1;
-        state = "reported";
-      }
-    });
-
-    return { cleanedCount, repollutedCount };
-  };
 
   function renderHistoryMarkup(site) {
     const sorted = (site.history || [])
@@ -181,17 +157,14 @@
     }
     if ($("detailTitle")) $("detailTitle").textContent = site.name;
 
-    const { cleanedCount, repollutedCount } = CM.siteCycleCounts(site);
+    const metricsMarkup = typeof CM.renderMetricCards === "function"
+      ? CM.renderMetricCards(site)
+      : "";
 
     const body = $("siteDetailsBody");
     if (body) {
       body.innerHTML = `
-        <div style="margin-bottom:8px;display:flex;flex-wrap:wrap;align-items:center;gap:6px">
-          ${CM.daysStatusBadge(site)}
-          <span class="sheet-hint">· Cleaned: <b>${cleanedCount}</b> ${cleanedCount === 1 ? "time" : "times"}</span>
-          <span class="sheet-hint">· Repolluted: <b>${repollutedCount}</b> ${repollutedCount === 1 ? "time" : "times"}</span>
-          <span class="sheet-hint">· ${esc(CM.LABELS[site.category] || site.category)}</span>
-        </div>
+        ${metricsMarkup}
         ${site.photo ? `<img class="history-photo" src="${esc(site.photo)}" alt="Initial site photo" />` : ""}
         ${socialLinksMarkup(site.byId)}
         <div style="margin-top:8px;font-size:13px">
@@ -313,9 +286,13 @@
     if (!localGpsChecks.update) return toast("First tap Check GPS and unlock camera at the site.");
     if (!file) return toast("Please capture a photo.");
 
+    let condition = getSelectedCondition();
+    if (!condition) {
+      return toast("Please select the site condition before publishing.");
+    }
+
     try {
       const gps = await CM.getFreshCleanupGps(site);
-      let condition = $("updateCondition").value;
       if (condition === "overflowing" && site.category !== "dustbin") {
         condition = "reported";
       }
