@@ -238,7 +238,7 @@
       orgCategory: category,
       orgDetails: data.org_details || "",
       contactPhone: data.contact_phone || "",
-      contactEmail: data.contact_email || data.email || "",
+      contactEmail: data.contact_email || "",
 
       hasSupporterBadge: Boolean(data.has_supporter_badge),
       hasPaidSubscription: Boolean(data.has_paid_subscription),
@@ -429,7 +429,7 @@
 
         await STATE.supabaseClient.from("profiles").upsert({
           user_id: STATE.currentUser.id,
-          email: STATE.currentUser.email,
+          
           display_name: $("profName")?.value.trim() || orgHandle,
           handle: orgHandle,
           account_role: role,
@@ -773,7 +773,7 @@
 
         const { error: profErr } = await STATE.supabaseClient.from("profiles").upsert({
           user_id: STATE.currentUser.id,
-          email: STATE.currentUser.email,
+          
           display_name: orgName,
           handle,
           account_role: role,
@@ -870,7 +870,7 @@
       if (STATE.supabaseClient) {
         const { error } = await STATE.supabaseClient.from("profiles").upsert({
           user_id: STATE.currentUser.id,
-          email: STATE.currentUser.email,
+          
           display_name: newName,
           handle: newHandle,
           account_role: newRole,
