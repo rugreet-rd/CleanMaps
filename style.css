@@ -1369,3 +1369,103 @@ button, input, select, textarea {
   gap: 6px;
   margin-bottom: 8px;
 }
+.cleanup-meta-box {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: #ffffff;
+  display: grid;
+  gap: 8px;
+}
+
+.cleanup-meta-title-label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.cleanup-extra-toggle {
+  justify-content: flex-start;
+  font-size: 12px;
+}
+
+.cleanup-roster-count {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.cleanup-extra-drawer {
+  display: grid;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+}
+
+.cleanup-members-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+.cleanup-member-row {
+  margin-bottom: 6px;
+}
+
+.cleanup-member-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.cleanup-meta-summary {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #f8fbf9;
+  border: 1px solid #d7e7dd;
+  font-size: 12px;
+}
+
+.cleanup-meta-slogan {
+  font-style: italic;
+  color: var(--ink);
+}
+
+.cleanup-meta-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cleanup-member-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1px solid var(--line);
+  font-size: 11px;
+}
+
+.cleanup-handle-chip {
+  border: 0;
+  background: transparent;
+  color: var(--green-dark);
+  font-weight: 700;
+  padding: 0;
+  cursor: pointer;
+}
+
+.cleanup-member-role {
+  color: var(--muted);
+}
+
