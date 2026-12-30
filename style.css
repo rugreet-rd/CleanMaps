@@ -1369,37 +1369,135 @@ button, input, select, textarea {
   gap: 6px;
   margin-bottom: 8px;
 }
+
+/* =========================================================
+   CleanMaps — Cleanup Session Metadata & Dynamic Roster
+   ========================================================= */
+
 .cleanup-meta-box {
   border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 10px 12px;
-  margin-bottom: 10px;
-  background: #ffffff;
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgba(32, 33, 36, 0.06);
   display: grid;
-  gap: 8px;
+  gap: 10px;
 }
 
 .cleanup-meta-title-label {
   display: grid;
-  gap: 4px;
+  gap: 5px;
   font-size: 12px;
   font-weight: 700;
+  color: var(--ink);
 }
 
+.cleanup-meta-title-label input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.cleanup-meta-title-label input:focus,
+.cleanup-extra-drawer input:focus {
+  outline: none;
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px rgba(24, 128, 56, 0.12);
+}
+
+.cleanup-meta-title-label input:disabled,
+.cleanup-extra-drawer input:disabled {
+  background: #f5f6f7;
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.cleanup-owner-note {
+  margin: -4px 0 0;
+  font-size: 11.5px;
+  color: #92400e;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  padding: 6px 9px;
+}
+
+/* Collapsible Extra Details Trigger */
 .cleanup-extra-toggle {
+  width: 100%;
   justify-content: flex-start;
-  font-size: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f8f9fa;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.cleanup-extra-toggle:hover {
+  background: #f1f3f4;
+  border-color: #c4c7c5;
+}
+
+.cleanup-extra-toggle[aria-expanded="true"] {
+  background: var(--green-soft);
+  border-color: #a8dab5;
+  color: var(--green-dark);
 }
 
 .cleanup-roster-count {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid var(--line);
   color: var(--muted);
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 700;
 }
 
+/* Expanded Drawer */
 .cleanup-extra-drawer {
   display: grid;
-  gap: 10px;
-  padding-top: 6px;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #fafcfb;
+  border: 1px solid #e2e8e4;
+}
+
+.cleanup-extra-drawer label {
+  display: grid;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.cleanup-extra-drawer input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+/* Dynamic Team Members Section */
+.cleanup-members-section {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
   border-top: 1px dashed var(--line);
 }
 
@@ -1408,52 +1506,98 @@ button, input, select, textarea {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 6px;
   font-size: 12px;
+  color: var(--ink);
+}
+
+.cleanup-add-member {
+  padding: 6px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+
+#cleanupMemberRows {
+  display: grid;
+  gap: 7px;
 }
 
 .cleanup-member-row {
-  margin-bottom: 6px;
+  margin: 0;
 }
 
 .cleanup-member-inputs {
   display: grid;
-  grid-template-columns: 1fr 1fr auto;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto;
   gap: 6px;
   align-items: center;
 }
 
+.cleanup-remove-member {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--red);
+  border: 1px solid #f6aea9;
+  background: #fff8f7;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.cleanup-remove-member:hover {
+  background: var(--red-soft);
+}
+
+.cleanup-save-meta {
+  padding: 8px 14px;
+  font-size: 12.5px;
+}
+
+/* Timeline Metadata Summary Card */
 .cleanup-meta-summary {
   display: grid;
   gap: 6px;
-  margin-bottom: 8px;
-  padding: 8px 10px;
+  margin: 6px 0 10px;
+  padding: 10px 12px;
   border-radius: 10px;
-  background: #f8fbf9;
-  border: 1px solid #d7e7dd;
-  font-size: 12px;
+  background: #f6fbf7;
+  border: 1px solid #c6e2ce;
+  font-size: 12.5px;
 }
 
 .cleanup-meta-slogan {
   font-style: italic;
+  font-weight: 500;
   color: var(--ink);
+}
+
+.cleanup-meta-count {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.cleanup-meta-count b {
+  color: var(--green-dark);
 }
 
 .cleanup-meta-members {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  margin-top: 2px;
 }
 
 .cleanup-member-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
   background: #fff;
   border: 1px solid var(--line);
-  font-size: 11px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  box-shadow: 0 1px 2px rgba(32, 33, 36, 0.04);
 }
 
 .cleanup-handle-chip {
@@ -1465,7 +1609,21 @@ button, input, select, textarea {
   cursor: pointer;
 }
 
+.cleanup-handle-chip:hover {
+  text-decoration: underline;
+}
+
 .cleanup-member-role {
   color: var(--muted);
+  font-weight: 500;
+}
+
+@media (max-width: 440px) {
+  .cleanup-member-inputs {
+    grid-template-columns: 1fr auto;
+  }
+  .cleanup-member-position {
+    grid-column: 1 / -1;
+  }
 }
 
