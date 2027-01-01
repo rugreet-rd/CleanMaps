@@ -4,6 +4,11 @@
   const CM = window.CleanMap;
   const { $, STATE, toast, cleanHandle } = CM;
 
+  function currentRoleValue(prof) {
+    const raw = prof?.role || "individual";
+    return raw === "citizen" ? "individual" : raw;
+  }
+
   function syncRoleBoxes() {
     const role = $("profRole")?.value || "individual";
     $("orgRoleBox")?.classList.toggle("hidden", role !== "organization");
@@ -12,7 +17,30 @@
     $("entityDetailsBox")?.classList.toggle("hidden", role === "individual" || role === "worker");
   }
 
-  function syncProfileAuthUI() {
+  function updateRoleChangeWarning() {
+    const banner = $("profVerificationBanner");
+    const badgeText = $("profVerifyBadgeText");
+    const hint = $("profVerifyHint");
+    if (!banner || !badgeText || !hint || !STATE.currentUser) return;
+
+    const prof = STATE.profilesMap?.[STATE.currentUser.id] || {};
+    const currentRole = currentRoleValue(prof);
+    const selectedRole = $("profRole")?.value || "individual";
+
+    if (selectedRole !== currentRole && selectedRole !== "individual") {
+      banner.classList.remove("hidden");
+      badgeText.textContent = "Re-verification Required";
+      hint.textContent = `Changing from ${currentRole} to ${selectedRole} resets verification until an admin reviews it.`;
+    } else if (selectedRole !== "individual" && !prof.verified) {
+      banner.classList.remove("hidden");
+      badgeText.textContent = "Verification Pending";
+      hint.textContent = "Your request is queued for administrator review.";
+    } else {
+      banner.classList.add("hidden");
+    }
+  }
+
+  async function syncProfileAuthUI() {
     const user = STATE.currentUser;
     const loginBtn = $("loginBtn");
     const info = $("authAccountInfo");
@@ -24,15 +52,17 @@
         info.textContent = "Sign in with Google to create pins, log cleanup updates, and claim your @handle.";
       }
       form?.classList.add("hidden");
+      $("profVerificationBanner")?.classList.add("hidden");
       return;
     }
 
-    // Signed in: show form & populate fields from profilesMap
     if (loginBtn) loginBtn.textContent = "Sign out";
     if (info) info.textContent = `Signed in as ${user.email || "Google user"}`;
     form?.classList.remove("hidden");
 
     const prof = STATE.profilesMap?.[user.id] || {};
+    const role = currentRoleValue(prof);
+
     if ($("profName")) {
       $("profName").value = prof.displayName || user.user_metadata?.full_name || "";
     }
@@ -40,7 +70,6 @@
       $("profHandle").value = cleanHandle(prof.handle || "");
     }
     if ($("profRole")) {
-      const role = prof.role === "citizen" ? "individual" : (prof.role || "individual");
       $("profRole").value = role;
     }
     if ($("orgCategory") && prof.orgCategory) {
@@ -49,20 +78,34 @@
     if ($("govCategory") && prof.orgCategory) {
       $("govCategory").value = prof.orgCategory;
     }
-    if ($("contactPhone")) $("contactPhone").value = prof.contactPhone || "";
-    if ($("contactEmail")) $("contactEmail").value = prof.contactEmail || "";
-    if ($("orgDetails")) $("orgDetails").value = prof.orgDetails || "";
+    if ($("orgDetails")) {
+      $("orgDetails").value = prof.orgDetails || "";
+    }
 
     syncRoleBoxes();
+    updateRoleChangeWarning();
   }
 
-  $("profRole")?.addEventListener("change", syncRoleBoxes);
+  $("profRole")?.addEventListener("change", () => {
+    syncRoleBoxes();
+    updateRoleChangeWarning();
+  });
 
-  // Save profile via guarded Supabase RPC
   $("profileForm")?.addEventListener("submit", async e => {
     e.preventDefault();
     if (!STATE.supabaseClient || !STATE.currentUser) {
       return toast("Sign in under Your Profile first.");
+    }
+
+    const prof = STATE.profilesMap?.[STATE.currentUser.id] || {};
+    const currentRole = currentRoleValue(prof);
+    const role = $("profRole")?.value || "individual";
+
+    if (role !== currentRole && role !== "individual") {
+      const ok = window.confirm(
+        `Changing your account type from "${currentRole}" to "${role}" will require re-verification by an administrator. Continue?`
+      );
+      if (!ok) return;
     }
 
     const saveBtn = $("saveProfileBtn");
@@ -72,25 +115,27 @@
     }
 
     try {
-      const role = $("profRole")?.value || "individual";
       const { data, error } = await STATE.supabaseClient.rpc("save_profile_guarded", {
         p_display_name: ($("profName")?.value || "").trim(),
         p_handle: cleanHandle($("profHandle")?.value || ""),
         p_role: role,
         p_org_category: role === "organization" ? ($("orgCategory")?.value || null) : null,
         p_gov_category: role === "government" ? ($("govCategory")?.value || null) : null,
-        p_contact_phone: ($("contactPhone")?.value || "").trim() || null,
-        p_contact_email: ($("contactEmail")?.value || "").trim() || null,
         p_org_details: ($("orgDetails")?.value || "").trim() || null
       });
 
       if (error) throw error;
 
-      toast(`Profile saved (@${data.handle}).`);
-      if (typeof CM.loadProfilesFromSupabase === "function") {
-        await CM.loadProfilesFromSupabase();
+      toast(
+        data?.pendingVerification
+          ? `Profile saved (@${data.handle}). Sent for admin re-verification.`
+          : `Profile saved (@${data.handle}).`
+      );
+
+      if (typeof CM.loadSitesFromSupabase === "function") {
+        await CM.loadSitesFromSupabase();
       }
-      syncProfileAuthUI();
+      await syncProfileAuthUI();
     } catch (err) {
       toast(err.message || "Could not save profile.");
     } finally {
@@ -101,17 +146,38 @@
     }
   });
 
-  // Sync on initial load and whenever Supabase auth state changes
+  // Optional worker sub-handle verification button (if present in Your Profile sheet)
+  $("verifyWorkerBtn")?.addEventListener("click", async () => {
+    if (!STATE.supabaseClient || !STATE.currentUser) {
+      return toast("Sign in under Your Profile first.");
+    }
+    const subHandle = cleanHandle($("workerSubHandle")?.value || "");
+    const passcode = $("workerPasscode")?.value || "";
+    if (!subHandle || !passcode) {
+      return toast("Enter your @name.org sub-handle and passcode.");
+    }
+
+    try {
+      const { error } = await STATE.supabaseClient.rpc("verify_worker_subhandle", {
+        p_sub_handle: subHandle,
+        p_passcode: passcode
+      });
+      if (error) throw error;
+      toast(`Linked to organization (@${subHandle}).`);
+      if (typeof CM.loadSitesFromSupabase === "function") {
+        await CM.loadSitesFromSupabase();
+      }
+      await syncProfileAuthUI();
+    } catch (err) {
+      toast(err.message || "Could not verify worker sub-handle.");
+    }
+  });
+
   document.addEventListener("DOMContentLoaded", () => {
     syncProfileAuthUI();
-    if (STATE.supabaseClient?.auth?.onAuthStateChange) {
-      STATE.supabaseClient.auth.onAuthStateChange((_event, session) => {
-        STATE.currentUser = session?.user || null;
-        syncProfileAuthUI();
-      });
-    }
   });
 
   CM.syncRoleBoxes = syncRoleBoxes;
   CM.syncProfileAuthUI = syncProfileAuthUI;
+  CM.updateRoleChangeWarning = updateRoleChangeWarning;
 })();
