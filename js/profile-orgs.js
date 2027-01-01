@@ -12,8 +12,53 @@
     $("entityDetailsBox")?.classList.toggle("hidden", role === "individual" || role === "worker");
   }
 
+  function syncProfileAuthUI() {
+    const user = STATE.currentUser;
+    const loginBtn = $("loginBtn");
+    const info = $("authAccountInfo");
+    const form = $("profileForm");
+
+    if (!user) {
+      if (loginBtn) loginBtn.textContent = "Sign in with Google";
+      if (info) {
+        info.textContent = "Sign in with Google to create pins, log cleanup updates, and claim your @handle.";
+      }
+      form?.classList.add("hidden");
+      return;
+    }
+
+    // Signed in: show form & populate fields from profilesMap
+    if (loginBtn) loginBtn.textContent = "Sign out";
+    if (info) info.textContent = `Signed in as ${user.email || "Google user"}`;
+    form?.classList.remove("hidden");
+
+    const prof = STATE.profilesMap?.[user.id] || {};
+    if ($("profName")) {
+      $("profName").value = prof.displayName || user.user_metadata?.full_name || "";
+    }
+    if ($("profHandle")) {
+      $("profHandle").value = cleanHandle(prof.handle || "");
+    }
+    if ($("profRole")) {
+      const role = prof.role === "citizen" ? "individual" : (prof.role || "individual");
+      $("profRole").value = role;
+    }
+    if ($("orgCategory") && prof.orgCategory) {
+      $("orgCategory").value = prof.orgCategory;
+    }
+    if ($("govCategory") && prof.orgCategory) {
+      $("govCategory").value = prof.orgCategory;
+    }
+    if ($("contactPhone")) $("contactPhone").value = prof.contactPhone || "";
+    if ($("contactEmail")) $("contactEmail").value = prof.contactEmail || "";
+    if ($("orgDetails")) $("orgDetails").value = prof.orgDetails || "";
+
+    syncRoleBoxes();
+  }
+
   $("profRole")?.addEventListener("change", syncRoleBoxes);
 
+  // Save profile via guarded Supabase RPC
   $("profileForm")?.addEventListener("submit", async e => {
     e.preventDefault();
     if (!STATE.supabaseClient || !STATE.currentUser) {
@@ -45,6 +90,7 @@
       if (typeof CM.loadProfilesFromSupabase === "function") {
         await CM.loadProfilesFromSupabase();
       }
+      syncProfileAuthUI();
     } catch (err) {
       toast(err.message || "Could not save profile.");
     } finally {
@@ -55,5 +101,17 @@
     }
   });
 
+  // Sync on initial load and whenever Supabase auth state changes
+  document.addEventListener("DOMContentLoaded", () => {
+    syncProfileAuthUI();
+    if (STATE.supabaseClient?.auth?.onAuthStateChange) {
+      STATE.supabaseClient.auth.onAuthStateChange((_event, session) => {
+        STATE.currentUser = session?.user || null;
+        syncProfileAuthUI();
+      });
+    }
+  });
+
   CM.syncRoleBoxes = syncRoleBoxes;
+  CM.syncProfileAuthUI = syncProfileAuthUI;
 })();
