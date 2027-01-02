@@ -8,6 +8,67 @@
   const MAX_GPS_ACCURACY = 50; // metres
   const GOV_ONLY_PIN_CATEGORIES = new Set(["dumping", "dustbin"]);
 
+  function watermarkPinPhoto(dataUrl, timestamp = Date.now()) {
+    if (typeof CM.watermarkPhoto === "function") {
+      return CM.watermarkPhoto(dataUrl, timestamp);
+    }
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onload = () => {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return resolve(dataUrl);
+
+        ctx.drawImage(img, 0, 0, w, h);
+
+        const pad = Math.max(12, Math.round(w * 0.025));
+        const fontSize = Math.max(16, Math.round(w * 0.032));
+        const subFontSize = Math.max(12, Math.round(fontSize * 0.72));
+        const dateText = timeStr(timestamp);
+        const brandText = "CleanMaps";
+
+        ctx.textAlign = "right";
+        ctx.textBaseline = "bottom";
+
+        ctx.font = `700 ${fontSize}px system-ui, -apple-system, sans-serif`;
+        const brandWidth = ctx.measureText(brandText).width;
+        ctx.font = `500 ${subFontSize}px system-ui, -apple-system, sans-serif`;
+        const dateWidth = ctx.measureText(dateText).width;
+
+        const boxW = Math.max(brandWidth, dateWidth) + pad * 1.4;
+        const boxH = fontSize + subFontSize + pad * 0.9;
+        const boxX = w - boxW - pad * 0.6;
+        const boxY = h - boxH - pad * 0.6;
+
+        ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+        if (ctx.roundRect) {
+          ctx.beginPath();
+          ctx.roundRect(boxX, boxY, boxW, boxH, 8);
+          ctx.fill();
+        } else {
+          ctx.fillRect(boxX, boxY, boxW, boxH);
+        }
+
+        const textX = w - pad * 1.3;
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `700 ${fontSize}px system-ui, -apple-system, sans-serif`;
+        ctx.fillText(brandText, textX, h - pad - subFontSize - 2);
+
+        ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+        ctx.font = `500 ${subFontSize}px system-ui, -apple-system, sans-serif`;
+        ctx.fillText(dateText, textX, h - pad);
+
+        resolve(canvas.toDataURL("image/jpeg", 0.78));
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  }
+
   function normalizeRole(role) {
     if (role === "citizen" || !role) return "individual";
     return role;
@@ -74,7 +135,6 @@
     }
   };
 
-  // Calculate distance between two GPS coordinates in metres.
   function distanceInMetres(lat1, lng1, lat2, lng2) {
     const R = 6371000;
     const toRad = value => value * Math.PI / 180;
@@ -91,7 +151,6 @@
     return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
-  // Always request a fresh GPS reading.
   function getFreshGps() {
     return new Promise((resolve, reject) => {
       if (!navigator.geolocation) {
@@ -135,7 +194,6 @@
     });
   }
 
-  // Check whether a selected point is within 50 metres of the GPS anchor.
   function isWithinPinRadius(point, gps) {
     if (!point || !gps) return false;
 
@@ -193,7 +251,6 @@
     }
   }
 
-  // Set the draft pin only if it is inside the 50m GPS radius.
   CM.setDraftPoint = function setDraftPoint(
     latlng,
     { panForHalfSheet = false } = {}
@@ -234,7 +291,6 @@
     return true;
   };
 
-  // Open pin creation only after auth + verification + GPS check.
   CM.openCreatePinAtPoint = async function openCreatePinAtPoint(
     latlng,
     opts = { panForHalfSheet: true }
@@ -342,8 +398,9 @@
     if (!file) return;
 
     try {
-      const previewUrl = await CM.imageData(file);
-      $("pinPhotoPreview").innerHTML = `<img src="${previewUrl}" alt="Site preview" />`;
+      const rawUrl = await CM.imageData(file, 1400, 0.72);
+      const watermarkedUrl = await watermarkPinPhoto(rawUrl, Date.now());
+      $("pinPhotoPreview").innerHTML = `<img src="${watermarkedUrl}" alt="Site preview" />`;
     } catch (err) {
       toast(err.message);
     }
@@ -392,53 +449,43 @@
         return toast("You can't create a pin outside the 50m range of your location.");
       }
 
-      const compressed = await CM.imageData(file);
+      const nowTs = Date.now();
+      const rawCompressed = await CM.imageData(file, 1400, 0.72);
+      const watermarked = await watermarkPinPhoto(rawCompressed, nowTs);
       const name = $("pinName").value.trim();
       const initialStatus = $("pinInitialStatus")?.value || "reported";
       const area = $("pinArea").value.trim();
       const landmark = $("pinLandmark").value.trim();
       const address = $("pinAddress").value.trim();
       const actor = activeActorMeta();
-      const nowTs = Date.now();
       const { lat, lng } = STATE.draftPoint;
 
       if (STATE.supabaseClient) {
         const pinId = uid();
-        const photoUrl = await CM.uploadPhotoToSupabase(compressed, STATE.currentUser.id);
+        const photoUrl = await CM.uploadPhotoToSupabase(watermarked, STATE.currentUser.id);
 
-        const { error: insErr } = await STATE.supabaseClient.from("sites").insert({
-          id: pinId,
-          name,
-          category,
-          landmark,
-          area,
-          address,
-          lat,
-          lng,
-          initial_photo_path: photoUrl,
-          status: initialStatus,
-          submitted_by: STATE.currentUser.id,
-          submitted_by_name: actor.name,
-          submitted_by_handle: actor.handle
+        const { data, error: rpcErr } = await STATE.supabaseClient.rpc("create_site_pin_guarded", {
+          p_pin_id: pinId,
+          p_name: name,
+          p_category: category,
+          p_landmark: landmark,
+          p_area: area,
+          p_address: address,
+          p_lat: lat,
+          p_lng: lng,
+          p_device_lat: currentGps.lat,
+          p_device_lng: currentGps.lng,
+          p_photo_path: photoUrl,
+          p_initial_status: initialStatus
         });
-        if (insErr) throw insErr;
+        if (rpcErr) throw rpcErr;
 
-        const { error: updateErr } = await STATE.supabaseClient.from("site_updates").insert({
-          site_id: pinId,
-          update_kind: "condition",
-          condition: initialStatus,
-          photo_path: photoUrl,
-          submitted_by: STATE.currentUser.id,
-          submitted_by_name: actor.name,
-          submitted_by_handle: actor.handle
-        });
-        if (updateErr) throw updateErr;
-
+        const savedPinId = data?.pinId || pinId;
         CM.cancelDraftPin(false);
         await CM.loadSitesFromSupabase();
         CM.panToCoords(lat, lng, 16);
 
-        if (typeof CM.openSiteDetail === "function") CM.openSiteDetail(pinId);
+        if (typeof CM.openSiteDetail === "function") CM.openSiteDetail(savedPinId);
         toast("Location pin published.");
       } else {
         const newSite = {
@@ -450,7 +497,7 @@
           address,
           lat,
           lng,
-          photo: compressed,
+          photo: watermarked,
           by: actor.name,
           byHandle: actor.handle,
           byId: actor.id,
