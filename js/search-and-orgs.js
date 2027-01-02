@@ -320,20 +320,29 @@
       CM.highlightActiveContributorInsidePin();
     });
   }
-
-  const bodyObserver = new MutationObserver(() => {
+  const sheetObserver = new MutationObserver(() => {
     scheduleHighlightPass();
   });
 
   function attachObservers() {
-    if (!document.body) return;
-    bodyObserver.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["class"]
+    const targets = [
+      $("pinDetailSheet"),
+      $("detailSheet"),
+      $("siteDetailSheet"),
+      $("sheetOverlay")
+    ].filter(Boolean);
+
+    targets.forEach(el => {
+      sheetObserver.observe(el, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["class"]
+      });
     });
   }
+
+  
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", attachObservers);
@@ -386,7 +395,9 @@
         entitiesByHandle.set(cHandle, {
           userId: site.byId || null,
           role: "individual",
-          name: site.byName || `@${cHandle}`,
+          name: site.by || site.byName || `@${cHandle}`,
+          name: upd.by || upd.byName || `@${uHandle}`,
+
           handle: cHandle,
           category: "Individual",
           details: "",
@@ -664,6 +675,14 @@
     $("clearSearchBtn")?.classList.add("hidden");
     $("activeFilterStrip")?.classList.add("hidden");
     CM.renderMapPins();
+  };
+
+  CM.searchByHandle = function searchByHandle(rawHandle) {
+    const clean = cleanHandle(rawHandle);
+    if (!clean) return;
+    if ($("searchInput")) $("searchInput").value = `@${clean}`;
+    CM.closeSheet?.("orgsSheet");
+    CM.runUnifiedSearch(`@${clean}`);
   };
 
   // Auto-apply ?handle=... deep links once sites are loaded
