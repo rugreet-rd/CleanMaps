@@ -59,7 +59,10 @@
     try {
       localStorage.setItem(key, JSON.stringify(val));
       return true;
-    } catch (_) {
+    } catch (err) {
+      if (err && (err.name === "QuotaExceededError" || err.code === 22)) {
+        console.warn(`config.js: localStorage quota exceeded for ${key}`);
+      }
       return false;
     }
   };
@@ -128,7 +131,12 @@
         pos => {
           const deviceLat = pos.coords.latitude;
           const deviceLng = pos.coords.longitude;
-          STATE.lastDeviceGps = { lat: deviceLat, lng: deviceLng, accuracy: pos.coords.accuracy, ts: Date.now() };
+          CM.STATE.lastDeviceGps = {
+            lat: deviceLat,
+            lng: deviceLng,
+            accuracy: pos.coords.accuracy,
+            ts: Date.now()
+          };
           const dist = CM.distanceMeters(deviceLat, deviceLng, targetLat, targetLng);
           if (dist > maxMeters) {
             return reject(
