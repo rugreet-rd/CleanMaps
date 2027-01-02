@@ -1,7 +1,8 @@
 /* js/schedule.js
  * CleanMaps Cleanup Schedule / Pre-Booking Controller
  * Broad site-resolution fix + "days left" countdown +
- * scheduled-day "Complete" button & next-day auto-completion.
+ * scheduled-day "Complete" button & next-day auto-completion +
+ * guarded Supabase RPCs for create and status updates.
  */
 (() => {
   "use strict";
@@ -215,12 +216,10 @@
     return `${Math.abs(diffDays)} days ago`;
   }
 
-  // Day-of-schedule: button switches from Cancel -> Complete
   function isScheduleDueToday(schedule) {
     return getScheduleDiffDays(schedule?.scheduled_at) === 0;
   }
 
-  // Next day or later: auto-complete and move to Completed Schedules
   function isSchedulePastDate(schedule) {
     const diff = getScheduleDiffDays(schedule?.scheduled_at);
     return diff !== null && diff < 0;
@@ -373,17 +372,15 @@
     } catch (_) {}
   }
 
-  async function markScheduleCompletedOnServer(row) {
+  async function setScheduleStatusOnServer(eventId, action) {
     const client = sb();
-    if (!client || !row?.id) return;
-    try {
-      await client
-        .from("cleanup_events")
-        .update({ status: "completed" })
-        .eq("id", row.id);
-    } catch (err) {
-      console.warn("schedule.js: mark completed fallback", err?.message || err);
-    }
+    if (!client || !eventId) return { ok: false, data: null };
+    const { data, error } = await client.rpc("set_cleanup_event_status_guarded", {
+      p_event_id: eventId,
+      p_action: action
+    });
+    if (error) throw error;
+    return { ok: true, data };
   }
 
   async function fetchSchedulesFromServer() {
@@ -423,8 +420,14 @@
       completedSchedules.sort((a, b) => new Date(b.scheduled_at) - new Date(a.scheduled_at));
       saveLocalSchedules();
 
-      if (toAutoComplete.length) {
-        await Promise.all(toAutoComplete.map(markScheduleCompletedOnServer));
+      if (toAutoComplete.length && STATE?.currentUser) {
+        await Promise.all(
+          toAutoComplete.map(row =>
+            setScheduleStatusOnServer(row.id, "complete").catch(err => {
+              console.warn("schedule.js: auto-complete RPC skipped", err?.message || err);
+            })
+          )
+        );
       }
     } catch (err) {
       console.warn("schedule.js: Supabase fetch fallback to local cache", err?.message || err);
@@ -588,49 +591,61 @@
 
       const site = resolved.site || {};
       const owner = ctx.ownerProfile;
-      const payload = {
+      const siteName = site.name || site.title || els.detailTitle?.textContent?.trim() || "Cleanup Site";
+      const siteLat = site.lat ?? site.latitude ?? null;
+      const siteLng = site.lng ?? site.longitude ?? null;
+      const sourceType = els.scheduleType?.value || (isGovernmentUser() ? "govt_schedule" : "org_drive");
+      const scheduledAtIso = new Date(dtVal).toISOString();
+      const volunteerCapacity = els.scheduleVolunteers?.value ? Number(els.scheduleVolunteers.value) : null;
+      const notes = (els.scheduleNotes?.value || "").trim();
+
+      const fallbackPayload = {
         site_id: resolved.id,
-        site_name: site.name || site.title || els.detailTitle?.textContent?.trim() || "Cleanup Site",
-        site_lat: site.lat ?? site.latitude ?? null,
-        site_lng: site.lng ?? site.longitude ?? null,
+        site_name: siteName,
+        site_lat: siteLat,
+        site_lng: siteLng,
         org_user_id: ctx.ownerUserId,
         org_name: owner.displayName || owner.handle || "Organisation",
         org_handle: owner.handle || "org",
         org_category: owner.orgCategory || "",
-        source_type: els.scheduleType?.value || (isGovernmentUser() ? "govt_schedule" : "org_drive"),
-        scheduled_at: new Date(dtVal).toISOString(),
-        volunteer_capacity: els.scheduleVolunteers?.value ? Number(els.scheduleVolunteers.value) : null,
-        notes: (els.scheduleNotes?.value || "").trim(),
+        source_type: sourceType,
+        scheduled_at: scheduledAtIso,
+        volunteer_capacity: volunteerCapacity,
+        notes,
         status: "scheduled"
       };
 
       if (els.saveScheduleBtn) els.saveScheduleBtn.disabled = true;
 
       const client = sb();
+      let savedRecord = fallbackPayload;
       if (client) {
         try {
-          const { data, error } = await client
-            .from("cleanup_events")
-            .insert([payload])
-            .select()
-            .single();
+          const { data, error } = await client.rpc("create_cleanup_event_guarded", {
+            p_site_id: resolved.id,
+            p_site_name: siteName,
+            p_site_lat: siteLat,
+            p_site_lng: siteLng,
+            p_source_type: sourceType,
+            p_scheduled_at: scheduledAtIso,
+            p_volunteer_capacity: volunteerCapacity,
+            p_notes: notes
+          });
           if (error) throw error;
-          allSchedules.set(resolved.id, data || payload);
+          savedRecord = data && typeof data === "object" ? data : fallbackPayload;
         } catch (err) {
-          console.warn("schedule.js: Supabase insert failed, saving locally", err?.message || err);
-          if (err?.code === "23505") {
+          if (err?.code === "23505" || /already has an active scheduled cleanup/i.test(err?.message || "")) {
             toast("This site is already scheduled.");
             await fetchSchedulesFromServer();
             renderPinScheduleState(site);
             if (els.saveScheduleBtn) els.saveScheduleBtn.disabled = false;
             return;
           }
-          allSchedules.set(resolved.id, payload);
+          console.warn("schedule.js: RPC create failed, saving locally", err?.message || err);
         }
-      } else {
-        allSchedules.set(resolved.id, payload);
       }
 
+      allSchedules.set(resolved.id, savedRecord);
       saveLocalSchedules();
       updateScheduledCount();
       applyScheduledMarkerColors();
@@ -655,14 +670,13 @@
 
       const isCompleteAction =
         els.cancelScheduleBtn.dataset.mode === "complete" || isScheduleDueToday(existing);
-      const nextStatus = isCompleteAction ? "completed" : "cancelled";
+      const action = isCompleteAction ? "complete" : "cancel";
 
-      const client = sb();
-      if (client && existing.id) {
+      if (existing.id) {
         try {
-          await client.from("cleanup_events").update({ status: nextStatus }).eq("id", existing.id);
+          await setScheduleStatusOnServer(existing.id, action);
         } catch (err) {
-          console.warn("schedule.js: status update fallback", err?.message || err);
+          console.warn("schedule.js: status RPC fallback", err?.message || err);
         }
       }
 
