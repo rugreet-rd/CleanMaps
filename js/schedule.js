@@ -1,6 +1,7 @@
 /* js/schedule.js
  * CleanMaps Cleanup Schedule / Pre-Booking Controller
- * Broad site-resolution fix + "days left" countdown on schedule cards.
+ * Broad site-resolution fix + "days left" countdown +
+ * scheduled-day "Complete" button & next-day auto-completion.
  */
 (() => {
   "use strict";
@@ -51,10 +52,12 @@
 
   let activeSiteId = null;
   let activeSiteMeta = null;
-  let allSchedules = new Map();
+  let allSchedules = new Map();       // site_id -> active 'scheduled' event
+  let completedSchedules = [];        // array of 'completed' events
   let userGps = null;
 
   const LOCAL_KEY = "cleanmap_schedules_v1";
+  const LOCAL_COMPLETED_KEY = "cleanmap_schedules_completed_v1";
 
   function siteIdOf(site) {
     if (!site) return "";
@@ -191,21 +194,36 @@
     });
   }
 
-  function getDaysLeftLabel(isoStr) {
-    if (!isoStr) return "";
+  function getScheduleDiffDays(isoStr) {
+    if (!isoStr) return null;
     const target = new Date(isoStr);
-    if (isNaN(target.getTime())) return "";
+    if (isNaN(target.getTime())) return null;
 
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const targetStart = new Date(target.getFullYear(), target.getMonth(), target.getDate());
-    const diffDays = Math.round((targetStart - todayStart) / 86400000);
+    return Math.round((targetStart - todayStart) / 86400000);
+  }
 
+  function getDaysLeftLabel(isoStr) {
+    const diffDays = getScheduleDiffDays(isoStr);
+    if (diffDays === null) return "";
     if (diffDays === 0) return "Today";
     if (diffDays === 1) return "1 day left";
     if (diffDays > 1) return `${diffDays} days left`;
     if (diffDays === -1) return "1 day ago";
     return `${Math.abs(diffDays)} days ago`;
+  }
+
+  // Day-of-schedule: button switches from Cancel -> Complete
+  function isScheduleDueToday(schedule) {
+    return getScheduleDiffDays(schedule?.scheduled_at) === 0;
+  }
+
+  // Next day or later: auto-complete and move to Completed Schedules
+  function isSchedulePastDate(schedule) {
+    const diff = getScheduleDiffDays(schedule?.scheduled_at);
+    return diff !== null && diff < 0;
   }
 
   function normalizeRole(role) {
@@ -302,24 +320,70 @@
     }
   }
 
-  function loadLocalSchedules() {
-    try {
-      const raw = localStorage.getItem(LOCAL_KEY);
-      if (!raw) return;
-      const arr = JSON.parse(raw);
-      allSchedules.clear();
-      arr.forEach(s => {
-        if (s && s.site_id && s.status === "scheduled") {
-          allSchedules.set(String(s.site_id).trim(), s);
-        }
-      });
-    } catch (_) {}
-  }
-
   function saveLocalSchedules() {
     try {
       localStorage.setItem(LOCAL_KEY, JSON.stringify(Array.from(allSchedules.values())));
+      localStorage.setItem(LOCAL_COMPLETED_KEY, JSON.stringify(completedSchedules));
     } catch (_) {}
+  }
+
+  function addCompletedLocal(row) {
+    if (!row) return;
+    const completedRow = { ...row, status: "completed" };
+    const key = completedRow.id || `${completedRow.site_id}_${completedRow.scheduled_at}`;
+    completedSchedules = completedSchedules.filter(
+      c => (c.id || `${c.site_id}_${c.scheduled_at}`) !== key
+    );
+    completedSchedules.unshift(completedRow);
+  }
+
+  function autoCompleteExpiredInMemory() {
+    const expired = [];
+    allSchedules.forEach((row, siteId) => {
+      if (isSchedulePastDate(row)) {
+        expired.push({ siteId, row });
+      }
+    });
+    expired.forEach(({ siteId, row }) => {
+      allSchedules.delete(siteId);
+      addCompletedLocal(row);
+    });
+    return expired;
+  }
+
+  function loadLocalSchedules() {
+    try {
+      const raw = localStorage.getItem(LOCAL_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        allSchedules.clear();
+        arr.forEach(s => {
+          if (s && s.site_id && s.status === "scheduled") {
+            allSchedules.set(String(s.site_id).trim(), s);
+          }
+        });
+      }
+      const rawDone = localStorage.getItem(LOCAL_COMPLETED_KEY);
+      if (rawDone) {
+        const arrDone = JSON.parse(rawDone);
+        if (Array.isArray(arrDone)) completedSchedules = arrDone;
+      }
+      const expired = autoCompleteExpiredInMemory();
+      if (expired.length) saveLocalSchedules();
+    } catch (_) {}
+  }
+
+  async function markScheduleCompletedOnServer(row) {
+    const client = sb();
+    if (!client || !row?.id) return;
+    try {
+      await client
+        .from("cleanup_events")
+        .update({ status: "completed" })
+        .eq("id", row.id);
+    } catch (err) {
+      console.warn("schedule.js: mark completed fallback", err?.message || err);
+    }
   }
 
   async function fetchSchedulesFromServer() {
@@ -334,14 +398,34 @@
       const { data, error } = await client
         .from("cleanup_events")
         .select("*")
-        .eq("status", "scheduled")
+        .in("status", ["scheduled", "completed"])
         .order("scheduled_at", { ascending: true });
       if (error) throw error;
+
       allSchedules.clear();
+      completedSchedules = [];
+      const toAutoComplete = [];
+
       (data || []).forEach(row => {
-        if (row?.site_id) allSchedules.set(String(row.site_id).trim(), row);
+        if (!row?.site_id) return;
+        if (row.status === "completed") {
+          completedSchedules.push(row);
+        } else if (row.status === "scheduled") {
+          if (isSchedulePastDate(row)) {
+            completedSchedules.push({ ...row, status: "completed" });
+            toAutoComplete.push(row);
+          } else {
+            allSchedules.set(String(row.site_id).trim(), row);
+          }
+        }
       });
+
+      completedSchedules.sort((a, b) => new Date(b.scheduled_at) - new Date(a.scheduled_at));
       saveLocalSchedules();
+
+      if (toAutoComplete.length) {
+        await Promise.all(toAutoComplete.map(markScheduleCompletedOnServer));
+      }
     } catch (err) {
       console.warn("schedule.js: Supabase fetch fallback to local cache", err?.message || err);
       loadLocalSchedules();
@@ -370,7 +454,7 @@
 
     const existing = targetId ? allSchedules.get(targetId) : null;
 
-    if (existing && String(existing.site_id).trim() === targetId) {
+    if (existing && String(existing.site_id).trim() === targetId && !isSchedulePastDate(existing)) {
       if (els.pinActionBar) els.pinActionBar.classList.add("hidden");
       els.scheduledBanner.classList.remove("hidden");
 
@@ -390,11 +474,21 @@
         notesHtml;
 
       if (els.cancelScheduleBtn) {
-        els.cancelScheduleBtn.classList.toggle("hidden", !isOwnerOfSchedule(existing));
+        const isOwner = isOwnerOfSchedule(existing);
+        const dueToday = isScheduleDueToday(existing);
+        els.cancelScheduleBtn.classList.toggle("hidden", !isOwner);
+        if (isOwner) {
+          els.cancelScheduleBtn.dataset.mode = dueToday ? "complete" : "cancel";
+          els.cancelScheduleBtn.textContent = dueToday ? "✓ Mark Completed" : "Cancel";
+        }
       }
     } else {
       els.scheduledBanner.classList.add("hidden");
-      if (els.cancelScheduleBtn) els.cancelScheduleBtn.classList.add("hidden");
+      if (els.cancelScheduleBtn) {
+        els.cancelScheduleBtn.classList.add("hidden");
+        els.cancelScheduleBtn.dataset.mode = "cancel";
+        els.cancelScheduleBtn.textContent = "Cancel";
+      }
       if (els.pinActionBar) els.pinActionBar.classList.remove("hidden");
       els.scheduleCleanupBtn.textContent = canManageSchedules()
         ? "📅 Schedule Cleanup"
@@ -555,41 +649,78 @@
       if (!resolved?.id) return;
       const existing = allSchedules.get(resolved.id);
       if (!existing || !isOwnerOfSchedule(existing)) {
-        toast("Only the scheduling organisation can cancel this slot.");
+        toast("Only the scheduling organisation can update this slot.");
         return;
       }
+
+      const isCompleteAction =
+        els.cancelScheduleBtn.dataset.mode === "complete" || isScheduleDueToday(existing);
+      const nextStatus = isCompleteAction ? "completed" : "cancelled";
 
       const client = sb();
       if (client && existing.id) {
         try {
-          await client.from("cleanup_events").update({ status: "cancelled" }).eq("id", existing.id);
+          await client.from("cleanup_events").update({ status: nextStatus }).eq("id", existing.id);
         } catch (err) {
-          console.warn("schedule.js: cancel fallback", err?.message || err);
+          console.warn("schedule.js: status update fallback", err?.message || err);
         }
       }
 
       allSchedules.delete(resolved.id);
+      if (isCompleteAction) {
+        addCompletedLocal(existing);
+      }
       saveLocalSchedules();
       updateScheduledCount();
       applyScheduledMarkerColors();
       renderPinScheduleState(resolved.site);
       renderUpcomingList();
-      toast("Schedule cancelled. Site is open again.");
+      toast(
+        isCompleteAction
+          ? "Cleanup marked completed and moved to Completed Schedules."
+          : "Schedule cancelled. Site is open again."
+      );
     });
+  }
+
+  function renderScheduleCard(s, isCompleted = false) {
+    const dist =
+      !isCompleted && userGps && s.site_lat != null && s.site_lng != null
+        ? `${haversineKm(userGps.lat, userGps.lng, s.site_lat, s.site_lng).toFixed(1)} km away`
+        : "";
+    const statusLabel = isCompleted ? "Completed" : getDaysLeftLabel(s.scheduled_at);
+    const typeLabel = s.org_category || (s.source_type === "govt_schedule" ? "Govt. Schedule" : "Youth / NGO Drive");
+    return `
+      <div class="upcoming-card${isCompleted ? " is-completed" : ""}">
+        <div class="upcoming-card-head">
+          <strong>${escapeHtml(s.site_name || "Cleanup Site")}</strong>
+          <span class="upcoming-badge">${escapeHtml(typeLabel)}</span>
+        </div>
+        <div class="upcoming-time">📅 ${formatScheduleTime(s.scheduled_at)}${statusLabel ? ` · <span class="schedule-days-left">${escapeHtml(statusLabel)}</span>` : ""}${dist ? ` · ${dist}` : ""}</div>
+        <div class="upcoming-org">
+          By <strong>${escapeHtml(s.org_name || "")}</strong> (@${escapeHtml(s.org_handle || "org")})
+          ${s.volunteer_capacity ? ` · 👥 ${escapeHtml(s.volunteer_capacity)}` : ""}
+        </div>
+        ${s.notes ? `<div class="schedule-card-notes">${linkifyMessage(s.notes)}</div>` : ""}
+      </div>
+    `;
   }
 
   function renderUpcomingList() {
     if (!els.upcomingListContainer) return;
     const query = (els.upcomingFilterInput?.value || "").trim().toLowerCase();
-    let items = Array.from(allSchedules.values()).filter(s => s.status === "scheduled");
 
-    if (query) {
-      items = items.filter(s =>
-        `${s.site_name || ""} ${s.org_name || ""} ${s.org_handle || ""} ${s.org_category || ""} ${s.notes || ""}`
-          .toLowerCase()
-          .includes(query)
-      );
-    }
+    const matchesQuery = s =>
+      !query ||
+      `${s.site_name || ""} ${s.org_name || ""} ${s.org_handle || ""} ${s.org_category || ""} ${s.notes || ""}`
+        .toLowerCase()
+        .includes(query);
+
+    let items = Array.from(allSchedules.values())
+      .filter(s => s.status === "scheduled" && !isSchedulePastDate(s))
+      .filter(matchesQuery);
+
+    const completed = completedSchedules.filter(matchesQuery);
 
     if (userGps) {
       items.sort((a, b) => {
@@ -601,35 +732,21 @@
       items.sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at));
     }
 
-    if (!items.length) {
+    if (!items.length && !completed.length) {
       els.upcomingListContainer.innerHTML = `<p class="sheet-hint">No upcoming cleanups scheduled yet.</p>`;
       return;
     }
 
-    els.upcomingListContainer.innerHTML = items
-      .map(s => {
-        const dist =
-          userGps && s.site_lat != null && s.site_lng != null
-            ? `${haversineKm(userGps.lat, userGps.lng, s.site_lat, s.site_lng).toFixed(1)} km away`
-            : "";
-        const daysLeft = getDaysLeftLabel(s.scheduled_at);
-        const typeLabel = s.org_category || (s.source_type === "govt_schedule" ? "Govt. Schedule" : "Youth / NGO Drive");
-        return `
-          <div class="upcoming-card">
-            <div class="upcoming-card-head">
-              <strong>${escapeHtml(s.site_name || "Cleanup Site")}</strong>
-              <span class="upcoming-badge">${escapeHtml(typeLabel)}</span>
-            </div>
-            <div class="upcoming-time">📅 ${formatScheduleTime(s.scheduled_at)}${daysLeft ? ` · <span class="schedule-days-left">${escapeHtml(daysLeft)}</span>` : ""}${dist ? ` · ${dist}` : ""}</div>
-            <div class="upcoming-org">
-              By <strong>${escapeHtml(s.org_name || "")}</strong> (@${escapeHtml(s.org_handle || "org")})
-              ${s.volunteer_capacity ? ` · 👥 ${escapeHtml(s.volunteer_capacity)}` : ""}
-            </div>
-            ${s.notes ? `<div class="schedule-card-notes">${linkifyMessage(s.notes)}</div>` : ""}
-          </div>
-        `;
-      })
-      .join("");
+    const upcomingHtml = items.length
+      ? items.map(s => renderScheduleCard(s, false)).join("")
+      : `<p class="sheet-hint">No upcoming cleanups scheduled right now.</p>`;
+
+    const completedHtml = completed.length
+      ? `<h4 class="upcoming-section-title" style="margin:14px 0 6px;font-size:13px;opacity:0.8;">Completed Schedules (${completed.length})</h4>` +
+        completed.map(s => renderScheduleCard(s, true)).join("")
+      : "";
+
+    els.upcomingListContainer.innerHTML = upcomingHtml + completedHtml;
   }
 
   if (els.upcomingBtn) {
