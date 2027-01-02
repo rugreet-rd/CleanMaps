@@ -266,21 +266,22 @@
     `;
   }
 
-  function renderSessionMetaCard(site, entry) {
-    const meta = normalizeMeta(entry, activeCleanupSessionId);
-    const canEdit = canEditSessionMeta(meta);
-    const members = meta.members || [];
-    const handleOptions = Object.values(STATE.profilesMap || {})
-      .map(p => cleanHandle(p?.handle))
-      .filter(Boolean)
-      .slice(0, 60)
-      .map(h => `<option value="@${esc(h)}"></option>`)
-      .join("");
+function renderSessionMetaCard(site, entry) {
+  const meta = normalizeMeta(entry, activeCleanupSessionId);
+  const canEdit = canEditSessionMeta(meta);
+  const members = meta.members || [];
+  const handleOptions = Object.values(STATE.profilesMap || {})
+    .map(p => cleanHandle(p?.handle))
+    .filter(Boolean)
+    .slice(0, 60)
+    .map(h => `<option value="@${esc(h)}"></option>`)
+    .join("");
 
-    return `
-      <div class="cleanup-meta-box" id="cleanupMetaBox">
-        <datalist id="cleanupHandleDatalist">${handleOptions}</datalist>
+  return `
+    <div class="cleanup-meta-box" id="cleanupMetaBox">
+      <datalist id="cleanupHandleDatalist">${handleOptions}</datalist>
 
+      <div class="form-row-2">
         <label class="cleanup-meta-title-label">
           <span>Drive / Cleanup Title</span>
           <input
@@ -292,63 +293,64 @@
             ${canEdit ? "" : "disabled"}
           />
         </label>
+        <label class="cleanup-meta-title-label">
+          <span>Participants count</span>
+          <input
+            type="number"
+            id="cleanupParticipantCount"
+            min="0"
+            max="10000"
+            value="${esc(meta.participantCount)}"
+            placeholder="e.g. 42"
+            ${canEdit ? "" : "disabled"}
+          />
+        </label>
+      </div>
 
-        ${!canEdit && meta.startedByUserId ? `<p class="sheet-hint cleanup-owner-note">Only the contributor who started the Before photo can edit the title and extra details.</p>` : ""}
+      ${!canEdit && meta.startedByUserId ? `<p class="sheet-hint cleanup-owner-note">Only the contributor who started the Before photo can edit the title and extra details.</p>` : ""}
 
-        <button
-          type="button"
-          class="btn light cleanup-extra-toggle"
-          id="toggleCleanupExtraBtn"
-          aria-expanded="${extraDetailsOpen ? "true" : "false"}"
-        >
-          ${extraDetailsOpen ? "▾ Hide extra details" : "▸ Extra details (slogan, participants, team)"}
-          <span class="cleanup-roster-count">· ${members.length} ${members.length === 1 ? "member" : "members"}</span>
-        </button>
+      <button
+        type="button"
+        class="btn light cleanup-extra-toggle"
+        id="toggleCleanupExtraBtn"
+        aria-expanded="${extraDetailsOpen ? "true" : "false"}"
+      >
+        ${extraDetailsOpen ? "▾ Hide slogan & team" : "▸ Slogan & team members"}
+        <span class="cleanup-roster-count">· ${members.length} ${members.length === 1 ? "member" : "members"}</span>
+      </button>
 
-        <div id="cleanupExtraDrawer" class="cleanup-extra-drawer ${extraDetailsOpen ? "" : "hidden"}">
-          <div class="form-row-2">
-            <label>Slogan / drive note
-              <input
-                type="text"
-                id="cleanupSessionSlogan"
-                maxlength="140"
-                value="${esc(meta.slogan)}"
-                placeholder="e.g. Zero plastic on RK Beach"
-                ${canEdit ? "" : "disabled"}
-              />
-            </label>
-            <label>Participants count
-              <input
-                type="number"
-                id="cleanupParticipantCount"
-                min="0"
-                max="10000"
-                value="${esc(meta.participantCount)}"
-                placeholder="e.g. 42"
-                ${canEdit ? "" : "disabled"}
-              />
-            </label>
+      <div id="cleanupExtraDrawer" class="cleanup-extra-drawer ${extraDetailsOpen ? "" : "hidden"}">
+        <label>Slogan / drive note
+          <input
+            type="text"
+            id="cleanupSessionSlogan"
+            maxlength="140"
+            value="${esc(meta.slogan)}"
+            placeholder="e.g. Zero plastic on RK Beach"
+            ${canEdit ? "" : "disabled"}
+          />
+        </label>
+
+        <div class="cleanup-members-section" style="margin-top:8px">
+          <div class="cleanup-members-head">
+            <strong>Team members &amp; positions</strong>
+            ${canEdit ? `<button type="button" class="btn outline cleanup-add-member" id="addCleanupMemberBtn">+ Add member</button>` : ""}
           </div>
-
-          <div class="cleanup-members-section">
-            <div class="cleanup-members-head">
-              <strong>Team members &amp; positions</strong>
-              ${canEdit ? `<button type="button" class="btn outline cleanup-add-member" id="addCleanupMemberBtn">+ Add member</button>` : ""}
-            </div>
-            <div id="cleanupMemberRows">
-              ${members.map((m, i) => renderMemberRowHtml(m, i, canEdit)).join("")}
-            </div>
+          <div id="cleanupMemberRows">
+            ${members.map((m, i) => renderMemberRowHtml(m, i, canEdit)).join("")}
           </div>
         </div>
-
-        ${canEdit ? `
-          <div class="sheet-actions" style="margin-top:8px">
-            <button type="button" class="btn outline cleanup-save-meta" id="saveCleanupMetaBtn">Save title &amp; details</button>
-          </div>
-        ` : ""}
       </div>
-    `;
-  }
+
+      ${canEdit ? `
+        <div class="sheet-actions" style="margin-top:8px">
+          <button type="button" class="btn outline cleanup-save-meta" id="saveCleanupMetaBtn">Save title &amp; details</button>
+        </div>
+      ` : ""}
+    </div>
+  `;
+}
+
 
   function collectMetaFromDom(site, entry) {
     const base = normalizeMeta(entry, activeCleanupSessionId);
@@ -434,26 +436,52 @@
     }
   }
 
-  function renderMetaSummaryInTimeline(h) {
-    const meta = h?.meta;
-    if (!meta) return "";
-    const parts = [];
-    if (meta.slogan) parts.push(`<div class="cleanup-meta-slogan">“${esc(meta.slogan)}”</div>`);
-    if (meta.participantCount !== "" && meta.participantCount != null) {
-      parts.push(`<div class="cleanup-meta-count">Participants: <b>${esc(meta.participantCount)}</b></div>`);
-    }
-    if (Array.isArray(meta.members) && meta.members.length) {
-      const chips = meta.members.map(m => {
-        const handlePart = m.handle
-          ? `<button type="button" class="cleanup-handle-chip" data-handle="${esc(m.handle)}">@${esc(m.handle)}</button>`
-          : `<span>${esc(m.name)}</span>`;
-        const posPart = m.position ? `<span class="cleanup-member-role">· ${esc(m.position)}</span>` : "";
-        return `<span class="cleanup-member-pill">${handlePart}${posPart}</span>`;
-      }).join("");
-      parts.push(`<div class="cleanup-meta-members">${chips}</div>`);
-    }
-    return parts.length ? `<div class="cleanup-meta-summary">${parts.join("")}</div>` : "";
+function renderMetaSummaryInTimeline(h) {
+  const sessionId = h?.sessionId || h?.id;
+  const meta = {
+    ...(draftMetaBySession[sessionId] || {}),
+    ...(h?.meta || {})
+  };
+  const title = meta.title || (h?.title && h.title !== "Cleanup activity" ? h.title : "");
+  const count = meta.participantCount;
+  const slogan = meta.slogan || "";
+  const members = Array.isArray(meta.members) ? meta.members : [];
+
+  const headerParts = [];
+  if (title) {
+    headerParts.push(`<div class="cleanup-meta-title"><strong>${esc(title)}</strong></div>`);
   }
+  if (count !== "" && count != null) {
+    headerParts.push(`<div class="cleanup-meta-count">Participants: <b>${esc(count)}</b></div>`);
+  }
+
+  const hiddenParts = [];
+  if (slogan) {
+    hiddenParts.push(`<div class="cleanup-meta-slogan">“${esc(slogan)}”</div>`);
+  }
+  if (members.length) {
+    const chips = members.map(m => {
+      const handlePart = m.handle
+        ? `<button type="button" class="cleanup-handle-chip" data-handle="${esc(m.handle)}">@${esc(m.handle)}</button>`
+        : `<span>${esc(m.name)}</span>`;
+      const posPart = m.position ? `<span class="cleanup-member-role">· ${esc(m.position)}</span>` : "";
+      return `<span class="cleanup-member-pill">${handlePart}${posPart}</span>`;
+    }).join("");
+    hiddenParts.push(`<div class="cleanup-meta-members">${chips}</div>`);
+  }
+
+  if (!headerParts.length && !hiddenParts.length) return "";
+
+  const detailsMarkup = hiddenParts.length
+    ? `<details class="cleanup-timeline-details">
+         <summary>View slogan &amp; team (${members.length})</summary>
+         <div class="cleanup-timeline-details-body">${hiddenParts.join("")}</div>
+       </details>`
+    : "";
+
+  return `<div class="cleanup-meta-summary">${headerParts.join("")}${detailsMarkup}</div>`;
+}
+
 
   function formatStageMeta(stage) {
     const when = stage.time || (stage.created ? timeStr(stage.created) : "Date unavailable");
