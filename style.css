@@ -1626,4 +1626,14 @@ button, input, select, textarea {
     grid-column: 1 / -1;
   }
 }
+.cleanup-timeline-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  margin-top: 6px;
+}
+.cleanup-timeline-details-body {
+  margin-top: 6px;
+}
+
 
